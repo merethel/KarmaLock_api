@@ -1,47 +1,48 @@
-import express, { Request, Response } from "express";
+import express, { Response } from "express";
 import Belonging from "../models/belonging.ts";
-import User from "../models/user.ts";
 import { httpResponse } from "../lib/httpResponse.ts";
+import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 
 const router = express.Router();
 
-// Register chip + item
-router.post("/", async (req: Request, res: Response) => {
+// Create belonging (auth required) — owner from token
+router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const { owner, chipUid, title, description, imageUrl } = req.body;
+    const { chipUid, title, description, photoUrl } = req.body;
 
-    if (!owner || !chipUid || !title) {
-      return httpResponse(400, "Missing required fields", {}, res);
+    if (!chipUid || !title) {
+      return httpResponse(
+        400,
+        "Missing required fields (chipUid, title)",
+        {},
+        res,
+      );
     }
-
-    const user = await User.findById(owner);
-    if (!user) return httpResponse(404, "User not found", {}, res);
 
     const existing = await Belonging.findOne({ chipUid });
     if (existing) return httpResponse(409, "Chip already registered", {}, res);
 
     const item = await Belonging.create({
-      owner,
+      owner: req.userId,
       chipUid,
       title,
       description: description || "",
-      imageUrl: imageUrl || "",
+      photoUrl: photoUrl || "",
     });
 
     return httpResponse(201, "Belonging created", { item }, res);
   } catch (error) {
     console.error(error);
-    return httpResponse(500, `Internal server error \`${error}\``, {}, res);
+    return httpResponse(500, "Internal server error", {}, res);
   }
 });
 
-// List belongings by user
-router.get("/", async (req: Request, res: Response) => {
+// List my belongings (auth required)
+router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const owner = req.query.owner as string;
-    if (!owner) return httpResponse(400, "owner query param required", {}, res);
-
-    const items = await Belonging.find({ owner }).sort({ createdAt: -1 });
+    const items = await Belonging.find({ owner: req.userId }).sort({
+      createdAt: -1,
+    });
     return httpResponse(200, "Belongings fetched", { items }, res);
   } catch (error) {
     console.error(error);
@@ -49,24 +50,30 @@ router.get("/", async (req: Request, res: Response) => {
   }
 });
 
-// Mark stolen / update
-router.patch("/:id", async (req: Request, res: Response) => {
+// Update / mark stolen (auth required, owner only)
+router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const { isStolen, title, description, imageUrl } = req.body;
-
-    const update: any = {};
-    if (title !== undefined) update.title = title;
-    if (description !== undefined) update.description = description;
-    if (imageUrl !== undefined) update.imageUrl = imageUrl;
-
-    if (isStolen !== undefined) {
-      update.isStolen = Boolean(isStolen);
-      update.stolenAt = update.isStolen ? new Date() : null;
-    }
-
-    const item = await Belonging.findByIdAndUpdate(req.params.id, update, { new: true });
+    const item = await Belonging.findById(req.params.id);
     if (!item) return httpResponse(404, "Belonging not found", {}, res);
 
+    if (String(item.owner) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+
+    const { title, description, photoUrl, isStolen, stolenLocation } = req.body;
+
+    if (title !== undefined) item.title = title;
+    if (description !== undefined) item.description = description;
+    if (photoUrl !== undefined) item.photoUrl = photoUrl;
+
+    if (stolenLocation !== undefined) item.stolenLocation = stolenLocation;
+
+    if (isStolen !== undefined) {
+      item.isStolen = Boolean(isStolen);
+      item.stolenAt = item.isStolen ? new Date() : null;
+    }
+
+    await item.save();
     return httpResponse(200, "Belonging updated", { item }, res);
   } catch (error) {
     console.error(error);
