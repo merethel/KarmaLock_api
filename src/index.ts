@@ -11,6 +11,7 @@ import cors from "cors";
 const belongingsRouter = await import("./routes/belongings.ts");
 const scanRouter = await import("./routes/scan.ts");
 const authRouter = await import("./routes/auth.ts");
+const aiRouter = await import("./routes/ai.ts");
 
 async function start() {
   // Load environment variables
@@ -44,6 +45,7 @@ async function start() {
   app.use("/belongings", belongingsRouter.default);
   app.use("/scan", scanRouter.default);
   app.use("/auth", authRouter.default);
+  app.use("/ai", aiRouter.default);
 
   app.listen(process.env.HTTP_PORT, () => {
     console.log("Server is running on port " + process.env.HTTP_PORT);
