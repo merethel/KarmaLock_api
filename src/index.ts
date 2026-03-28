@@ -28,6 +28,10 @@ async function start() {
 
   const app = express();
 
+  app.get("/health", (_req, res) => {
+    res.status(200).send("ok");
+  });
+
   app.use(
     bodyParser.json({
       limit: "10kb",
@@ -47,8 +51,9 @@ async function start() {
   app.use("/auth", authRouter.default);
   app.use("/ai", aiRouter.default);
 
-  app.listen(process.env.HTTP_PORT, () => {
-    console.log("Server is running on port " + process.env.HTTP_PORT);
+  const port = Number(process.env.PORT || process.env.HTTP_PORT || 5001);
+  app.listen(port, () => {
+    console.log("Server is running on port " + port);
   });
 }
 
