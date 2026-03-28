@@ -14,17 +14,9 @@ const authRouter = await import("./routes/auth.ts");
 const aiRouter = await import("./routes/ai.ts");
 
 async function start() {
-  // Load environment variables
-
   dotenv.config({
     path: "./.env",
   });
-
-  // Connect to Database
-
-  await connectToDatabase();
-
-  // Create a new express application
 
   const app = express();
 
@@ -45,16 +37,33 @@ async function start() {
     }),
   );
 
-  // Routes
   app.use("/belongings", belongingsRouter.default);
   app.use("/scan", scanRouter.default);
   app.use("/auth", authRouter.default);
   app.use("/ai", aiRouter.default);
 
-  const port = Number(process.env.PORT || process.env.HTTP_PORT || 5001);
-  app.listen(port, () => {
-    console.log("Server is running on port " + port);
+  const port = parseInt(
+    process.env.PORT || process.env.HTTP_PORT || "5001",
+    10,
+  );
+  if (!Number.isFinite(port)) {
+    throw new Error("Invalid PORT / HTTP_PORT");
+  }
+
+  // Bind HTTP first so platforms like Render detect an open port immediately.
+  // MongoDB is connected after listen (slow/failed DB no longer hides the port).
+  await new Promise<void>((resolve, reject) => {
+    const server = app.listen(port, "0.0.0.0", () => {
+      console.log("Server is running on port " + port);
+      resolve();
+    });
+    server.on("error", reject);
   });
+
+  await connectToDatabase();
 }
 
-start();
+start().catch((err) => {
+  console.error("Server failed to start:", err);
+  process.exit(1);
+});
