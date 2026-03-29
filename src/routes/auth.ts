@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import User from "../models/user.ts";
+import Belonging from "../models/belonging.ts";
 import { httpResponse } from "../lib/httpResponse.ts";
 import { signAccessToken } from "../lib/jwt.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
@@ -122,5 +123,29 @@ router.get("/me", requireAuth, async (req: AuthedRequest, res: Response) => {
     return httpResponse(500, "Internal server error", {}, res);
   }
 });
+
+/**
+ * DELETE /auth/account (auth required)
+ * Removes the user and all belongings they own.
+ */
+router.delete(
+  "/account",
+  requireAuth,
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const userId = req.userId!;
+      const user = await User.findById(userId);
+      if (!user) return httpResponse(404, "User not found", {}, res);
+
+      await Belonging.deleteMany({ owner: userId });
+      await User.findByIdAndDelete(userId);
+
+      return httpResponse(200, "Account deleted", {}, res);
+    } catch (error) {
+      console.error("Delete account error:", error);
+      return httpResponse(500, "Internal server error", {}, res);
+    }
+  },
+);
 
 export default router;
