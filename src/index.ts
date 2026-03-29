@@ -1,7 +1,10 @@
 import dotenv from "dotenv";
-dotenv.config({
-  path: "./.env",
-});
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const envPath = path.join(__dirname, "..", ".env");
+dotenv.config({ path: envPath });
 import express from "express";
 import { connectToDatabase } from "./lib/dbConnection.ts";
 import bodyParser from "body-parser";
@@ -14,9 +17,7 @@ const authRouter = await import("./routes/auth.ts");
 const aiRouter = await import("./routes/ai.ts");
 
 async function start() {
-  dotenv.config({
-    path: "./.env",
-  });
+  dotenv.config({ path: envPath });
 
   const app = express();
 
