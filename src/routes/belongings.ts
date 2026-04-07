@@ -5,10 +5,41 @@ import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 
 const router = express.Router();
 
+function normalizeEstimatedValueDkk(input: unknown): number | null {
+  if (input === undefined) return null;
+  if (input === null) return 0;
+
+  if (typeof input === "number") {
+    if (!Number.isFinite(input)) return null;
+    if (!Number.isInteger(input)) return null;
+    if (input < 0) return null;
+    return input;
+  }
+
+  if (typeof input === "string") {
+    const s = input.trim();
+    if (!s) return 0;
+    if (s.toLowerCase() === "n/a") return 0;
+    const digitsOnly = s.replace(/\s+/g, "");
+    if (!/^\d+$/.test(digitsOnly)) return null;
+    const n = Number(digitsOnly);
+    if (!Number.isSafeInteger(n)) return null;
+    return n;
+  }
+
+  return null;
+}
+
+function normalizeAttributes(input: unknown): Record<string, unknown> | null {
+  if (input === undefined) return null;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  return { ...(input as Record<string, unknown>) };
+}
+
 // Create belonging (auth required) — owner from token
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const { chipUid, title, description, photoUrl } = req.body;
+    const { chipUid, title, description, photoUrl, attributes } = req.body;
 
     if (!chipUid || !title) {
       return httpResponse(
@@ -34,12 +65,26 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
     const existing = await Belonging.findOne({ chipUid });
     if (existing) return httpResponse(409, "Chip already registered", {}, res);
 
+    const attrs = normalizeAttributes(attributes);
+    if (attributes !== undefined && attrs === null) {
+      return httpResponse(400, "Invalid attributes", {}, res);
+    }
+    const normalizedAttrs: Record<string, unknown> = attrs || {};
+    if (attrs && "estimatedValueDkk" in attrs) {
+      const n = normalizeEstimatedValueDkk(attrs.estimatedValueDkk);
+      if (n === null) {
+        return httpResponse(400, "Invalid attributes.estimatedValueDkk", {}, res);
+      }
+      normalizedAttrs.estimatedValueDkk = n;
+    }
+
     const item = await Belonging.create({
       owner: req.userId,
       chipUid,
       title,
       description: description || "",
       photoUrl: typeof photoUrl === "string" ? photoUrl : "",
+      attributes: normalizedAttrs,
     });
 
     return httpResponse(201, "Belonging created", { item }, res);
@@ -72,7 +117,8 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       return httpResponse(403, "Not allowed", {}, res);
     }
 
-    const { title, description, photoUrl, isStolen, stolenLocation } = req.body;
+    const { title, description, photoUrl, isStolen, stolenLocation, attributes } =
+      req.body;
 
     if (title !== undefined) item.title = title;
     if (description !== undefined) item.description = description;
@@ -89,6 +135,34 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
         }
       }
       item.photoUrl = typeof photoUrl === "string" ? photoUrl : "";
+    }
+
+    const attrs = normalizeAttributes(attributes);
+    if (attributes !== undefined && attrs === null) {
+      return httpResponse(400, "Invalid attributes", {}, res);
+    }
+    if (attrs) {
+      const current =
+        item.attributes &&
+        typeof item.attributes === "object" &&
+        !Array.isArray(item.attributes)
+          ? { ...(item.attributes as Record<string, unknown>) }
+          : {};
+
+      if ("estimatedValueDkk" in attrs) {
+        const n = normalizeEstimatedValueDkk(attrs.estimatedValueDkk);
+        if (n === null) {
+          return httpResponse(400, "Invalid attributes.estimatedValueDkk", {}, res);
+        }
+        current.estimatedValueDkk = n;
+      }
+
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "estimatedValueDkk") continue;
+        current[k] = v;
+      }
+
+      item.attributes = current;
     }
 
     if (stolenLocation !== undefined) item.stolenLocation = stolenLocation;
