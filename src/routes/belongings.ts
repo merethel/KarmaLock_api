@@ -19,6 +19,18 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       );
     }
 
+    if (photoUrl !== undefined && photoUrl !== null && photoUrl !== "") {
+      if (typeof photoUrl !== "string") {
+        return httpResponse(400, "Invalid photoUrl", {}, res);
+      }
+      if (photoUrl.length > 15_000_000) {
+        return httpResponse(413, "Payload Too Large", {}, res);
+      }
+      if (!photoUrl.startsWith("data:image/")) {
+        return httpResponse(400, "Invalid photoUrl", {}, res);
+      }
+    }
+
     const existing = await Belonging.findOne({ chipUid });
     if (existing) return httpResponse(409, "Chip already registered", {}, res);
 
@@ -27,7 +39,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       chipUid,
       title,
       description: description || "",
-      photoUrl: photoUrl || "",
+      photoUrl: typeof photoUrl === "string" ? photoUrl : "",
     });
 
     return httpResponse(201, "Belonging created", { item }, res);
@@ -64,7 +76,20 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
 
     if (title !== undefined) item.title = title;
     if (description !== undefined) item.description = description;
-    if (photoUrl !== undefined) item.photoUrl = photoUrl;
+    if (photoUrl !== undefined) {
+      if (photoUrl !== null && photoUrl !== "") {
+        if (typeof photoUrl !== "string") {
+          return httpResponse(400, "Invalid photoUrl", {}, res);
+        }
+        if (photoUrl.length > 15_000_000) {
+          return httpResponse(413, "Payload Too Large", {}, res);
+        }
+        if (!photoUrl.startsWith("data:image/")) {
+          return httpResponse(400, "Invalid photoUrl", {}, res);
+        }
+      }
+      item.photoUrl = typeof photoUrl === "string" ? photoUrl : "";
+    }
 
     if (stolenLocation !== undefined) item.stolenLocation = stolenLocation;
 
@@ -80,5 +105,27 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
     return httpResponse(500, "Internal server error", {}, res);
   }
 });
+
+// Delete belonging (auth required, owner only)
+router.delete(
+  "/:id",
+  requireAuth,
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const item = await Belonging.findById(req.params.id);
+      if (!item) return httpResponse(404, "Belonging not found", {}, res);
+
+      if (String(item.owner) !== String(req.userId)) {
+        return httpResponse(403, "Not allowed", {}, res);
+      }
+
+      await Belonging.findByIdAndDelete(req.params.id);
+      return httpResponse(200, "Belonging deleted", {}, res);
+    } catch (error) {
+      console.error(error);
+      return httpResponse(500, "Internal server error", {}, res);
+    }
+  },
+);
 
 export default router;

@@ -9,6 +9,7 @@ export interface IBelonging extends Document {
   stolenAt: Date | null;
   stolenLocation: string;
   photoUrl: string;
+  attributes?: { estimatedValueDkk?: number; [key: string]: any };
 }
 
 // models/belonging.ts

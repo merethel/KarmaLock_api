@@ -7,7 +7,6 @@ const envPath = path.join(__dirname, "..", ".env");
 dotenv.config({ path: envPath });
 import express from "express";
 import { connectToDatabase } from "./lib/dbConnection.ts";
-import bodyParser from "body-parser";
 import cors from "cors";
 // import { ajMiddleware } from './middleware/arcjet.ts'; // used for security, but costs money
 
@@ -25,11 +24,8 @@ async function start() {
     res.status(200).send("ok");
   });
 
-  app.use(
-    bodyParser.json({
-      limit: "10kb",
-    }),
-  );
+  app.use(express.json({ limit: "15mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 
   app.use(
     cors({
