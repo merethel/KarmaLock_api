@@ -39,7 +39,18 @@ function normalizeAttributes(input: unknown): Record<string, unknown> | null {
 // Create belonging (auth required) — owner from token
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const { chipUid, title, description, photoUrl, attributes } = req.body;
+    const {
+      chipUid,
+      title,
+      description,
+      photoUrl,
+      category,
+      brand,
+      model,
+      color,
+      serialNumber,
+      attributes,
+    } = req.body;
 
     if (!chipUid || !title) {
       return httpResponse(
@@ -60,6 +71,22 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       if (!photoUrl.startsWith("data:image/")) {
         return httpResponse(400, "Invalid photoUrl", {}, res);
       }
+    }
+
+    if (category !== undefined && typeof category !== "string") {
+      return httpResponse(400, "Invalid category", {}, res);
+    }
+    if (brand !== undefined && typeof brand !== "string") {
+      return httpResponse(400, "Invalid brand", {}, res);
+    }
+    if (model !== undefined && typeof model !== "string") {
+      return httpResponse(400, "Invalid model", {}, res);
+    }
+    if (color !== undefined && typeof color !== "string") {
+      return httpResponse(400, "Invalid color", {}, res);
+    }
+    if (serialNumber !== undefined && typeof serialNumber !== "string") {
+      return httpResponse(400, "Invalid serialNumber", {}, res);
     }
 
     const existing = await Belonging.findOne({ chipUid });
@@ -84,6 +111,11 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       title,
       description: description || "",
       photoUrl: typeof photoUrl === "string" ? photoUrl : "",
+      category: category || undefined,
+      brand: brand || undefined,
+      model: model || undefined,
+      color: color || undefined,
+      serialNumber: serialNumber || undefined,
       attributes: normalizedAttrs,
     });
 
