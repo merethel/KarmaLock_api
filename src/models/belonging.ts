@@ -5,6 +5,10 @@ export interface IBelonging extends Document {
   description: string;
   chipUid: string;
   owner: Types.ObjectId;
+  category: string;
+  brand: string;
+  color: string;
+  serialNumber: string;
   isStolen: boolean;
   stolenAt: Date | null;
   stolenLocation: string;

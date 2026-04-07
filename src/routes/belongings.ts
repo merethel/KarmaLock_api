@@ -117,11 +117,27 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       return httpResponse(403, "Not allowed", {}, res);
     }
 
-    const { title, description, photoUrl, isStolen, stolenLocation, attributes } =
-      req.body;
+    const {
+      title,
+      description,
+      photoUrl,
+      category,
+      brand,
+      model,
+      color,
+      serialNumber,
+      isStolen,
+      stolenLocation,
+      attributes,
+    } = req.body;
 
     if (title !== undefined) item.title = title;
     if (description !== undefined) item.description = description;
+    if (category !== undefined) item.category = category;
+    if (brand !== undefined) item.brand = brand;
+    if (model !== undefined) item.set("model", model);
+    if (color !== undefined) item.color = color;
+    if (serialNumber !== undefined) item.serialNumber = serialNumber;
     if (photoUrl !== undefined) {
       if (photoUrl !== null && photoUrl !== "") {
         if (typeof photoUrl !== "string") {
