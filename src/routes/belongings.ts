@@ -1,4 +1,5 @@
 import express, { Response } from "express";
+import mongoose from "mongoose";
 import Belonging from "../models/belonging.ts";
 import { httpResponse } from "../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
@@ -65,10 +66,11 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       if (typeof photoUrl !== "string") {
         return httpResponse(400, "Invalid photoUrl", {}, res);
       }
-      if (photoUrl.length > 15_000_000) {
+      if (photoUrl.length > 2000) {
+        // URLs should be short. Base64/data URLs will be huge and can OOM on small servers.
         return httpResponse(413, "Payload Too Large", {}, res);
       }
-      if (!photoUrl.startsWith("data:image/")) {
+      if (!photoUrl.startsWith("https://") && !photoUrl.startsWith("http://")) {
         return httpResponse(400, "Invalid photoUrl", {}, res);
       }
     }
@@ -139,6 +141,28 @@ router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
+// Get belonging by id (auth required, owner only)
+router.get("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return httpResponse(400, "Invalid id", {}, res);
+    }
+
+    const item = await Belonging.findById(id);
+    if (!item) return httpResponse(404, "Belonging not found", {}, res);
+
+    if (String(item.owner) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+
+    return httpResponse(200, "Belonging fetched", { item }, res);
+  } catch (error) {
+    console.error(error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
 // Update / mark stolen (auth required, owner only)
 router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
@@ -175,10 +199,10 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
         if (typeof photoUrl !== "string") {
           return httpResponse(400, "Invalid photoUrl", {}, res);
         }
-        if (photoUrl.length > 15_000_000) {
+        if (photoUrl.length > 2000) {
           return httpResponse(413, "Payload Too Large", {}, res);
         }
-        if (!photoUrl.startsWith("data:image/")) {
+        if (!photoUrl.startsWith("https://") && !photoUrl.startsWith("http://")) {
           return httpResponse(400, "Invalid photoUrl", {}, res);
         }
       }
