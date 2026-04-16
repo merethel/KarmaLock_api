@@ -65,7 +65,14 @@ async function start() {
     server.on("error", reject);
   });
 
-  await connectToDatabase();
+  try {
+    await connectToDatabase();
+  } catch (err) {
+    console.error(
+      "Database connection failed. Server will continue to run, but requests may fail until DB is configured. Verify MONGO_DB_URI is set in the environment.",
+      err,
+    );
+  }
 }
 
 start().catch((err) => {
