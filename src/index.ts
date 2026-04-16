@@ -15,6 +15,7 @@ const scanRouter = await import("./routes/scan.ts");
 const authRouter = await import("./routes/auth.ts");
 const aiRouter = await import("./routes/ai.ts");
 const uploadsRouter = await import("./routes/uploads.ts");
+const transfersRouter = await import("./routes/transfers.ts");
 
 async function start() {
   dotenv.config({ path: envPath });
@@ -40,6 +41,7 @@ async function start() {
   app.use("/auth", authRouter.default);
   app.use("/ai", aiRouter.default);
   app.use("/uploads", uploadsRouter.default);
+  app.use("/transfers", transfersRouter.default);
 
   const port = parseInt(
     process.env.PORT || process.env.HTTP_PORT || "5001",

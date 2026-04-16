@@ -1,0 +1,173 @@
+import express, { Request, Response } from "express";
+import mongoose from "mongoose";
+import { httpResponse } from "../lib/httpResponse.ts";
+import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
+import Belonging from "../models/belonging.ts";
+import User from "../models/user.ts";
+import TransferRequest from "../models/transferRequest.ts";
+
+const router = express.Router();
+
+function isValidEmail(email: unknown): email is string {
+  if (typeof email !== "string") return false;
+  const e = email.trim().toLowerCase();
+  if (!e) return false;
+  // "valid-ish" check: something@something.tld
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+}
+
+function toObjectId(id: unknown): mongoose.Types.ObjectId | null {
+  if (typeof id !== "string" || !mongoose.isValidObjectId(id)) return null;
+  return new mongoose.Types.ObjectId(id);
+}
+
+/**
+ * POST /transfers
+ * body: { belongingId: string, toEmail: string }
+ */
+router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const belongingId = toObjectId((req.body as { belongingId?: unknown }).belongingId);
+    const toEmail = (req.body as { toEmail?: unknown }).toEmail;
+
+    if (!belongingId) {
+      return httpResponse(400, "Invalid belongingId", {}, res);
+    }
+    if (!isValidEmail(toEmail)) {
+      return httpResponse(400, "Invalid toEmail", {}, res);
+    }
+
+    const fromUserId = req.userId!;
+    const sender = await User.findById(fromUserId).select("email");
+    if (!sender) return httpResponse(401, "Invalid credentials", {}, res);
+
+    if (sender.email.toLowerCase() === toEmail.trim().toLowerCase()) {
+      return httpResponse(400, "Cannot transfer to self", {}, res);
+    }
+
+    const recipient = await User.findOne({ email: toEmail.trim().toLowerCase() }).select("_id email");
+    if (!recipient) return httpResponse(404, "Recipient not found", {}, res);
+
+    const belonging = await Belonging.findById(belongingId);
+    if (!belonging) return httpResponse(404, "Belonging not found", {}, res);
+
+    if (String(belonging.owner) !== String(fromUserId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+
+    const existingPending = await TransferRequest.findOne({
+      belongingId,
+      status: "pending",
+    });
+    if (existingPending) {
+      return httpResponse(409, "Transfer already pending", {}, res);
+    }
+
+    const request = await TransferRequest.create({
+      belongingId,
+      fromUser: fromUserId,
+      toUser: recipient._id,
+      status: "pending",
+      title: belonging.title || "",
+      photoUrl: belonging.photoUrl || "",
+      chipUid: belonging.chipUid || "",
+    });
+
+    return httpResponse(201, "Transfer created", { request }, res);
+  } catch (error) {
+    console.error("Create transfer error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/** GET /transfers/incoming */
+router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const requests = await TransferRequest.find({ toUser: req.userId })
+      .sort({ createdAt: -1 });
+    return httpResponse(200, "Incoming transfers", { requests }, res);
+  } catch (error) {
+    console.error("Incoming transfers error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/** GET /transfers/outgoing */
+router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const requests = await TransferRequest.find({ fromUser: req.userId })
+      .sort({ createdAt: -1 });
+    return httpResponse(200, "Outgoing transfers", { requests }, res);
+  } catch (error) {
+    console.error("Outgoing transfers error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+async function loadRequestOr404(id: string, res: Response) {
+  if (!mongoose.isValidObjectId(id)) {
+    httpResponse(400, "Invalid id", {}, res);
+    return null;
+  }
+  const request = await TransferRequest.findById(id);
+  if (!request) {
+    httpResponse(404, "Transfer request not found", {}, res);
+    return null;
+  }
+  return request;
+}
+
+/** POST /transfers/:id/accept */
+router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const request = await loadRequestOr404(req.params.id, res);
+    if (!request) return;
+
+    if (String(request.toUser) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+    if (request.status !== "pending") {
+      return httpResponse(409, "Transfer is not pending", { request }, res);
+    }
+
+    const belonging = await Belonging.findById(request.belongingId);
+    if (!belonging) return httpResponse(404, "Belonging not found", {}, res);
+
+    belonging.owner = request.toUser;
+    await belonging.save();
+
+    request.status = "accepted";
+    await request.save();
+
+    return httpResponse(200, "Transfer accepted", { request }, res);
+  } catch (error) {
+    console.error("Accept transfer error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/** POST /transfers/:id/decline */
+router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const request = await loadRequestOr404(req.params.id, res);
+    if (!request) return;
+
+    if (String(request.toUser) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+    if (request.status !== "pending") {
+      return httpResponse(409, "Transfer is not pending", { request }, res);
+    }
+
+    request.status = "declined";
+    await request.save();
+
+    return httpResponse(200, "Transfer declined", { request }, res);
+  } catch (error) {
+    console.error("Decline transfer error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+export default router;
+
