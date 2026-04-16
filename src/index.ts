@@ -10,15 +10,6 @@ import { connectToDatabase } from "./lib/dbConnection.ts";
 import cors from "cors";
 // import { ajMiddleware } from './middleware/arcjet.ts'; // used for security, but costs money
 
-const belongingsRouter = await import("./routes/belongings.ts");
-const scanRouter = await import("./routes/scan.ts");
-const authRouter = await import("./routes/auth.ts");
-const aiRouter = await import("./routes/ai.ts");
-const uploadsRouter = await import("./routes/uploads.ts");
-const transfersRouter = await import("./routes/transfers.ts");
-const usersRouter = await import("./routes/users.ts");
-const grantsRouter = await import("./routes/grants.ts");
-
 async function start() {
   dotenv.config({ path: envPath });
 
@@ -33,19 +24,10 @@ async function start() {
 
   app.use(
     cors({
-      origin: process.env.CORS_ORIGIN as string,
+      origin: process.env.CORS_ORIGIN || true,
       credentials: true,
     }),
   );
-
-  app.use("/belongings", belongingsRouter.default);
-  app.use("/scan", scanRouter.default);
-  app.use("/auth", authRouter.default);
-  app.use("/ai", aiRouter.default);
-  app.use("/uploads", uploadsRouter.default);
-  app.use("/transfers", transfersRouter.default);
-  app.use("/users", usersRouter.default);
-  app.use("/grants", grantsRouter.default);
 
   const port = parseInt(
     process.env.PORT || process.env.HTTP_PORT || "5001",
@@ -64,6 +46,31 @@ async function start() {
     });
     server.on("error", reject);
   });
+
+  // Load routes after binding the port. If something fails to import on the
+  // deployment platform, we still keep the port open and log the real cause.
+  const routes: Array<{
+    mount: string;
+    load: () => Promise<{ default: express.Router }>;
+  }> = [
+    { mount: "/belongings", load: () => import("./routes/belongings.ts") },
+    { mount: "/scan", load: () => import("./routes/scan.ts") },
+    { mount: "/auth", load: () => import("./routes/auth.ts") },
+    { mount: "/ai", load: () => import("./routes/ai.ts") },
+    { mount: "/uploads", load: () => import("./routes/uploads.ts") },
+    { mount: "/transfers", load: () => import("./routes/transfers.ts") },
+    { mount: "/users", load: () => import("./routes/users.ts") },
+    { mount: "/grants", load: () => import("./routes/grants.ts") },
+  ];
+
+  for (const r of routes) {
+    try {
+      const mod = await r.load();
+      app.use(r.mount, mod.default);
+    } catch (err) {
+      console.error(`Failed to load routes for ${r.mount}`, err);
+    }
+  }
 
   try {
     await connectToDatabase();
