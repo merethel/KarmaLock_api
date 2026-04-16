@@ -61,7 +61,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
     const existing = await Grant.findOne({
       belongingId: belonging._id,
       toUser: recipient._id,
-      status: "active",
+      status: { $in: ["pending", "active"] },
     });
     if (existing) {
       return httpResponse(200, "ok", { grant: existing }, res);
@@ -71,12 +71,12 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       belongingId: belonging._id,
       fromUser: req.userId,
       toUser: recipient._id,
-      status: "active",
+      status: "pending",
     });
 
     return httpResponse(201, "ok", { grant }, res);
   } catch (error) {
-    // If two requests race, return the existing active grant (idempotent).
+    // If two requests race, return the existing pending/active grant (idempotent).
     if (
       error &&
       typeof error === "object" &&
@@ -99,7 +99,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
             const existing = await Grant.findOne({
               belongingId: new mongoose.Types.ObjectId(belongingIdRaw),
               toUser: recipient._id,
-              status: "active",
+              status: { $in: ["pending", "active"] },
             });
             if (existing) return httpResponse(200, "ok", { grant: existing }, res);
           }
@@ -114,7 +114,72 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 });
 
 /**
- * POST /grants/:id/revoke (owner only)
+ * GET /grants/incoming
+ * Pending requests where toUser = me
+ */
+router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const grants = await Grant.find({ toUser: req.userId, status: "pending" })
+      .populate("fromUser", "name email imageUrl")
+      .sort({ createdAt: -1 });
+    return httpResponse(200, "ok", { grants }, res);
+  } catch (error) {
+    console.error("Incoming grants error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/**
+ * GET /grants/outgoing
+ * Requests created by me (any status)
+ */
+router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const grants = await Grant.find({ fromUser: req.userId })
+      .populate("toUser", "name email imageUrl")
+      .sort({ createdAt: -1 });
+    return httpResponse(200, "ok", { grants }, res);
+  } catch (error) {
+    console.error("Outgoing grants error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/**
+ * POST /grants/:id/accept
+ * Recipient-only: pending -> active
+ */
+router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return httpResponse(400, "Invalid id", {}, res);
+    }
+
+    const grant = await Grant.findById(id);
+    if (!grant) return httpResponse(404, "Grant not found", {}, res);
+
+    if (String(grant.toUser) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+    if (grant.status !== "pending") {
+      return httpResponse(409, "Grant is not pending", { grant }, res);
+    }
+
+    grant.status = "active";
+    grant.respondedAt = new Date();
+    await grant.save();
+
+    return httpResponse(200, "ok", { grant }, res);
+  } catch (error) {
+    console.error("Accept grant error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/**
+ * POST /grants/:id/revoke
+ * Recipient-only unsubscribe: active -> revoked
  */
 router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
@@ -126,12 +191,11 @@ router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response
     const grant = await Grant.findById(id);
     if (!grant) return httpResponse(404, "Grant not found", {}, res);
 
-    if (String(grant.fromUser) !== String(req.userId)) {
+    if (String(grant.toUser) !== String(req.userId)) {
       return httpResponse(403, "Not allowed", {}, res);
     }
-
     if (grant.status !== "active") {
-      return httpResponse(200, "ok", { grant }, res);
+      return httpResponse(409, "Grant is not active", { grant }, res);
     }
 
     grant.status = "revoked";

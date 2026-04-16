@@ -216,14 +216,39 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const myId = req.userId!;
-    const grants = await Grant.find({ toUser: myId, status: "active" }).select(
-      "belongingId",
-    );
-    const grantedIds = grants.map((g) => g.belongingId);
+    const [ownedItems, activeGrants] = await Promise.all([
+      Belonging.find({ owner: myId }).sort({ createdAt: -1 }),
+      Grant.find({ toUser: myId, status: "active" }).select("belongingId"),
+    ]);
 
-    const items = await Belonging.find({
-      $or: [{ owner: myId }, { _id: { $in: grantedIds } }],
-    }).sort({ createdAt: -1 });
+    const grantedIds = activeGrants.map((g) => g.belongingId);
+    const grantedItems =
+      grantedIds.length > 0
+        ? await Belonging.find({ _id: { $in: grantedIds } }).sort({ createdAt: -1 })
+        : [];
+
+    const grantByBelongingId = new Map(
+      activeGrants.map((g) => [String(g.belongingId), String(g._id)]),
+    );
+
+    const items = [
+      ...ownedItems.map((it) => ({
+        ...it.toJSON(),
+        accessRole: "owner" as const,
+      })),
+      ...grantedItems.map((it) => ({
+        ...it.toJSON(),
+        accessRole: "granted" as const,
+        grantId: grantByBelongingId.get(String(it._id)) || null,
+      })),
+    ].sort((a, b) => {
+      const aCreatedAt = (a as Record<string, unknown>).createdAt;
+      const bCreatedAt = (b as Record<string, unknown>).createdAt;
+      const aa = typeof aCreatedAt === "string" ? Date.parse(aCreatedAt) : 0;
+      const bb = typeof bCreatedAt === "string" ? Date.parse(bCreatedAt) : 0;
+      return bb - aa;
+    });
+
     return httpResponse(200, "Belongings fetched", { items }, res);
   } catch (error) {
     console.error(error);

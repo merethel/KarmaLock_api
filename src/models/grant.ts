@@ -1,12 +1,13 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
-export type GrantStatus = "active" | "revoked";
+export type GrantStatus = "pending" | "active" | "revoked";
 
 export interface IGrant extends Document {
   belongingId: Types.ObjectId;
   fromUser: Types.ObjectId; // owner who granted
   toUser: Types.ObjectId; // recipient
   status: GrantStatus;
+  respondedAt?: Date | null;
   revokedAt?: Date | null;
 }
 
@@ -32,16 +33,23 @@ const GrantSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ["active", "revoked"],
-      default: "active",
+      enum: ["pending", "active", "revoked"],
+      default: "pending",
       index: true,
     },
+    respondedAt: { type: Date, default: null, index: true },
     revokedAt: { type: Date, default: null, index: true },
   },
   { timestamps: true },
 );
 
-// Idempotency for "active" grants
+// Idempotency: only one pending grant per (belongingId,toUser)
+GrantSchema.index(
+  { belongingId: 1, toUser: 1, status: 1 },
+  { unique: true, partialFilterExpression: { status: "pending" } },
+);
+
+// Idempotency: only one active grant per (belongingId,toUser)
 GrantSchema.index(
   { belongingId: 1, toUser: 1, status: 1 },
   { unique: true, partialFilterExpression: { status: "active" } },
