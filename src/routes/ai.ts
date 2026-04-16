@@ -7,7 +7,8 @@ import { httpResponse } from "../lib/httpResponse.ts";
 const router = express.Router();
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  // NOTE: No multer fileSize limit here; we downsize before sending to Gemini.
+  // If you see server memory issues, reintroduce a cap or switch off memoryStorage.
 });
 
 const MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -418,7 +419,7 @@ router.get("/status", async (_req: Request, res: Response) => {
 function handleMulterError(err: unknown, res: Response): boolean {
   if (err instanceof MulterError) {
     if (err.code === "LIMIT_FILE_SIZE") {
-      httpResponse(413, "File too large (max 5MB per image)", {}, res);
+      httpResponse(413, "Files too large", {}, res);
       return true;
     }
     if (err.code === "LIMIT_UNEXPECTED_FILE") {
