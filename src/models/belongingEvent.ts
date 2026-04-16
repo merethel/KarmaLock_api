@@ -29,6 +29,7 @@ export interface IBelongingEvent extends Document {
     fromUser?: BelongingEventUserSnapshot;
     toUser?: BelongingEventUserSnapshot;
     note?: string;
+    transferId?: string;
     source: "manual" | "system";
   };
   createdAt: Date;
@@ -45,6 +46,7 @@ const BelongingEventSchema = new Schema(
       fromUser: { type: Schema.Types.Mixed, required: false, default: undefined },
       toUser: { type: Schema.Types.Mixed, required: false, default: undefined },
       note: { type: String, required: false, default: "" },
+      transferId: { type: String, required: false, default: undefined },
       source: { type: String, required: true, default: "manual" },
     },
   },
@@ -52,6 +54,7 @@ const BelongingEventSchema = new Schema(
 );
 
 BelongingEventSchema.index({ belonging: 1, _id: -1 });
+BelongingEventSchema.index({ type: 1, "metadata.transferId": 1 });
 
 export default mongoose.model<IBelongingEvent>(
   "BelongingEvent",

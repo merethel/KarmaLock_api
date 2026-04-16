@@ -1,4 +1,4 @@
-import express, { Request, Response } from "express";
+import express, { Response } from "express";
 import mongoose from "mongoose";
 import { httpResponse } from "../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
@@ -30,6 +30,46 @@ async function userSnapshot(userId: mongoose.Types.ObjectId | string) {
     name: u.name || "",
     email: u.email || "",
   };
+}
+
+async function writeTransferHistoryEvent(params: {
+  belongingId: mongoose.Types.ObjectId;
+  transferId: mongoose.Types.ObjectId;
+  type:
+    | "belonging.transfer.requested"
+    | "belonging.transfer.accepted"
+    | "belonging.transfer.declined";
+  actorId: string;
+  fromUserId: mongoose.Types.ObjectId | string;
+  toUserId: mongoose.Types.ObjectId | string;
+  note?: string;
+}) {
+  const [fromUser, toUser] = await Promise.all([
+    userSnapshot(params.fromUserId),
+    userSnapshot(params.toUserId),
+  ]);
+  if (!fromUser || !toUser) return;
+
+  // Avoid accidental duplicates on retries/double-submits.
+  const already = await BelongingEvent.findOne({
+    belonging: params.belongingId,
+    type: params.type,
+    "metadata.transferId": String(params.transferId),
+  }).select("_id");
+  if (already) return;
+
+  await BelongingEvent.create({
+    belonging: params.belongingId,
+    type: params.type,
+    actor: params.actorId,
+    metadata: {
+      transferId: String(params.transferId),
+      note: typeof params.note === "string" ? params.note : "",
+      fromUser,
+      toUser,
+      source: "manual",
+    },
+  });
 }
 
 /**
@@ -102,23 +142,16 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       note: noteNormalized,
     });
 
-    const [fromSnap, toSnap] = await Promise.all([
-      userSnapshot(fromUserId),
-      userSnapshot(recipient._id),
-    ]);
-    if (fromSnap && toSnap) {
-      await BelongingEvent.create({
-        belonging: belonging._id,
-        type: "belonging.transfer.requested",
-        actor: fromUserId,
-        metadata: {
-          note: noteNormalized,
-          fromUser: fromSnap,
-          toUser: toSnap,
-          source: "manual",
-        },
-      });
-    }
+    // Only the "requested" event carries the note to avoid duplicate note display in reports.
+    await writeTransferHistoryEvent({
+      belongingId: belonging._id,
+      transferId: request._id,
+      type: "belonging.transfer.requested",
+      actorId: fromUserId,
+      fromUserId,
+      toUserId: recipient._id,
+      note: noteNormalized,
+    });
 
     return httpResponse(201, "Transfer created", { request }, res);
   } catch (error) {
@@ -225,23 +258,15 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     belonging.owner = request.toUser;
     await belonging.save();
 
-    const [fromSnap, toSnap] = await Promise.all([
-      userSnapshot(request.fromUser),
-      userSnapshot(request.toUser),
-    ]);
-    if (fromSnap && toSnap) {
-      await BelongingEvent.create({
-        belonging: belonging._id,
-        type: "belonging.transfer.accepted",
-        actor: req.userId,
-        metadata: {
-          note: typeof request.note === "string" ? request.note : "",
-          fromUser: fromSnap,
-          toUser: toSnap,
-          source: "manual",
-        },
-      });
-    }
+    await writeTransferHistoryEvent({
+      belongingId: belonging._id,
+      transferId: request._id,
+      type: "belonging.transfer.accepted",
+      actorId: req.userId!,
+      fromUserId: request.fromUser,
+      toUserId: request.toUser,
+      // Intentionally omit note here (note lives on "requested" event).
+    });
 
     request.status = "accepted";
     request.respondedAt = new Date();
@@ -276,23 +301,15 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
 
     const belonging = await Belonging.findById(request.belongingId);
     if (belonging) {
-      const [fromSnap, toSnap] = await Promise.all([
-        userSnapshot(request.fromUser),
-        userSnapshot(request.toUser),
-      ]);
-      if (fromSnap && toSnap) {
-        await BelongingEvent.create({
-          belonging: belonging._id,
-          type: "belonging.transfer.declined",
-          actor: req.userId,
-          metadata: {
-            note: typeof request.note === "string" ? request.note : "",
-            fromUser: fromSnap,
-            toUser: toSnap,
-            source: "manual",
-          },
-        });
-      }
+      await writeTransferHistoryEvent({
+        belongingId: belonging._id,
+        transferId: request._id,
+        type: "belonging.transfer.declined",
+        actorId: req.userId!,
+        fromUserId: request.fromUser,
+        toUserId: request.toUser,
+        // Intentionally omit note here (note lives on "requested" event).
+      });
     }
 
     return httpResponse(200, "Transfer declined", { request }, res);
