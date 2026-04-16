@@ -4,7 +4,8 @@ export type BelongingEventType =
   | "belonging.updated"
   | "belonging.transfer.requested"
   | "belonging.transfer.accepted"
-  | "belonging.transfer.declined";
+  | "belonging.transfer.declined"
+  | "belonging.transfer.cancelled";
 
 export type BelongingEventChanges = Record<
   string,

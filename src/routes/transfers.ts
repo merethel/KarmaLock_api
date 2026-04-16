@@ -38,7 +38,8 @@ async function upsertTransferHistoryEvent(params: {
   type:
     | "belonging.transfer.requested"
     | "belonging.transfer.accepted"
-    | "belonging.transfer.declined";
+    | "belonging.transfer.declined"
+    | "belonging.transfer.cancelled";
   actorId: string;
   fromUserId: mongoose.Types.ObjectId | string;
   toUserId: mongoose.Types.ObjectId | string;
@@ -320,6 +321,45 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
     return httpResponse(200, "Transfer declined", { request }, res);
   } catch (error) {
     console.error("Decline transfer error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/** POST /transfers/:id/cancel (sender only) */
+router.post("/:id/cancel", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const request = await loadRequestOr404(req.params.id, res);
+    if (!request) return;
+
+    if (String(request.fromUser) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+    if (request.status !== "pending") {
+      return httpResponse(409, "Transfer is not pending", { request }, res);
+    }
+
+    request.status = "cancelled";
+    request.respondedAt = new Date();
+    // Sender has effectively "seen" it by acting on it.
+    request.seenBySenderAt = new Date();
+    await request.save();
+
+    const belonging = await Belonging.findById(request.belongingId);
+    if (belonging) {
+      await upsertTransferHistoryEvent({
+        belongingId: belonging._id,
+        transferId: request._id,
+        type: "belonging.transfer.cancelled",
+        actorId: req.userId!,
+        fromUserId: request.fromUser,
+        toUserId: request.toUser,
+        note: typeof request.note === "string" ? request.note : "",
+      });
+    }
+
+    return httpResponse(200, "Transfer cancelled", { request }, res);
+  } catch (error) {
+    console.error("Cancel transfer error:", error);
     return httpResponse(500, "Internal server error", {}, res);
   }
 });

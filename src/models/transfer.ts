@@ -1,6 +1,6 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
-export type TransferStatus = "pending" | "accepted" | "declined";
+export type TransferStatus = "pending" | "accepted" | "declined" | "cancelled";
 
 // NOTE: We intentionally avoid a separate transfer_items table for now.
 // A transfer references a single belonging via belongingId.
@@ -41,7 +41,7 @@ const TransferSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ["pending", "accepted", "declined"],
+      enum: ["pending", "accepted", "declined", "cancelled"],
       default: "pending",
       index: true,
     },
