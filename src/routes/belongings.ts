@@ -1,10 +1,59 @@
 import express, { Response } from "express";
 import mongoose from "mongoose";
 import Belonging from "../models/belonging.ts";
+import BelongingEvent from "../models/belongingEvent.ts";
 import { httpResponse } from "../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 
 const router = express.Router();
+
+function toComparable(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (value && typeof value === "object") {
+    // ObjectId (and some mongoose values) stringify nicely.
+    if ("toHexString" in (value as { toHexString?: unknown })) {
+      try {
+        return String(value);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return value;
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  const aa = toComparable(a);
+  const bb = toComparable(b);
+  if (aa === bb) return true;
+  // Shallow-ish structural compare for JSON-ish values we store (attrs).
+  try {
+    return JSON.stringify(aa) === JSON.stringify(bb);
+  } catch {
+    return false;
+  }
+}
+
+function getObjectPath(obj: unknown, path: string): unknown {
+  if (!obj || typeof obj !== "object") return undefined;
+  const parts = path.split(".");
+  let cur: unknown = obj;
+  for (const p of parts) {
+    if (!cur || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[p];
+  }
+  return cur;
+}
+
+function recordChange(
+  changes: Record<string, { from: unknown; to: unknown }>,
+  path: string,
+  from: unknown,
+  to: unknown,
+) {
+  if (valuesEqual(from, to)) return;
+  changes[path] = { from: toComparable(from), to: toComparable(to) };
+}
 
 function normalizeEstimatedValueDkk(input: unknown): number | null {
   if (input === undefined) return null;
@@ -173,6 +222,8 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       return httpResponse(403, "Not allowed", {}, res);
     }
 
+    const before = item.toObject({ depopulate: true });
+
     const {
       title,
       description,
@@ -186,6 +237,31 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       stolenLocation,
       attributes,
     } = req.body;
+
+    if (title !== undefined && typeof title !== "string") {
+      return httpResponse(400, "Invalid title", {}, res);
+    }
+    if (description !== undefined && typeof description !== "string") {
+      return httpResponse(400, "Invalid description", {}, res);
+    }
+    if (category !== undefined && typeof category !== "string") {
+      return httpResponse(400, "Invalid category", {}, res);
+    }
+    if (brand !== undefined && typeof brand !== "string") {
+      return httpResponse(400, "Invalid brand", {}, res);
+    }
+    if (model !== undefined && typeof model !== "string") {
+      return httpResponse(400, "Invalid model", {}, res);
+    }
+    if (color !== undefined && typeof color !== "string") {
+      return httpResponse(400, "Invalid color", {}, res);
+    }
+    if (serialNumber !== undefined && typeof serialNumber !== "string") {
+      return httpResponse(400, "Invalid serialNumber", {}, res);
+    }
+    if (stolenLocation !== undefined && typeof stolenLocation !== "string") {
+      return httpResponse(400, "Invalid stolenLocation", {}, res);
+    }
 
     if (title !== undefined) item.title = title;
     if (description !== undefined) item.description = description;
@@ -245,12 +321,190 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
     }
 
     await item.save();
+
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+
+    if (title !== undefined) {
+      recordChange(changes, "title", getObjectPath(before, "title"), item.title);
+    }
+    if (description !== undefined) {
+      recordChange(
+        changes,
+        "description",
+        getObjectPath(before, "description"),
+        item.description,
+      );
+    }
+    if (photoUrl !== undefined) {
+      recordChange(
+        changes,
+        "photoUrl",
+        getObjectPath(before, "photoUrl"),
+        item.photoUrl,
+      );
+    }
+    if (category !== undefined) {
+      recordChange(
+        changes,
+        "category",
+        getObjectPath(before, "category"),
+        item.category,
+      );
+    }
+    if (brand !== undefined) {
+      recordChange(changes, "brand", getObjectPath(before, "brand"), item.brand);
+    }
+    if (model !== undefined) {
+      recordChange(changes, "model", getObjectPath(before, "model"), item.model);
+    }
+    if (color !== undefined) {
+      recordChange(changes, "color", getObjectPath(before, "color"), item.color);
+    }
+    if (serialNumber !== undefined) {
+      recordChange(
+        changes,
+        "serialNumber",
+        getObjectPath(before, "serialNumber"),
+        item.serialNumber,
+      );
+    }
+    if (stolenLocation !== undefined) {
+      recordChange(
+        changes,
+        "stolenLocation",
+        getObjectPath(before, "stolenLocation"),
+        item.stolenLocation,
+      );
+    }
+    if (isStolen !== undefined) {
+      recordChange(
+        changes,
+        "isStolen",
+        getObjectPath(before, "isStolen"),
+        item.isStolen,
+      );
+      recordChange(
+        changes,
+        "stolenAt",
+        getObjectPath(before, "stolenAt"),
+        item.stolenAt,
+      );
+    }
+
+    if (attributes !== undefined) {
+      const beforeAttrs =
+        before.attributes &&
+        typeof before.attributes === "object" &&
+        !Array.isArray(before.attributes)
+          ? (before.attributes as Record<string, unknown>)
+          : {};
+      const afterAttrs =
+        item.attributes &&
+        typeof item.attributes === "object" &&
+        !Array.isArray(item.attributes)
+          ? (item.attributes as Record<string, unknown>)
+          : {};
+
+      const attrs = normalizeAttributes(attributes);
+      if (attrs) {
+        for (const k of Object.keys(attrs)) {
+          recordChange(
+            changes,
+            `attributes.${k}`,
+            beforeAttrs[k],
+            afterAttrs[k],
+          );
+        }
+      }
+    }
+
+    if (Object.keys(changes).length > 0) {
+      await BelongingEvent.create({
+        belonging: item._id,
+        type: "belonging.updated",
+        actor: req.userId,
+        metadata: { changes, source: "manual" },
+      });
+    }
+
     return httpResponse(200, "Belonging updated", { item }, res);
   } catch (error) {
     console.error(error);
     return httpResponse(500, "Internal server error", {}, res);
   }
 });
+
+// Get belonging history (auth required, owner only)
+router.get(
+  "/:id/history",
+  requireAuth,
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const { id } = req.params;
+      if (!mongoose.isValidObjectId(id)) {
+        return httpResponse(400, "Invalid id", {}, res);
+      }
+
+      const belonging = await Belonging.findById(id).select("owner");
+      if (!belonging) return httpResponse(404, "Belonging not found", {}, res);
+      if (String(belonging.owner) !== String(req.userId)) {
+        return httpResponse(403, "Not allowed", {}, res);
+      }
+
+      const limitRaw = req.query.limit;
+      const cursorRaw = req.query.cursor;
+
+      const limit =
+        typeof limitRaw === "string" && limitRaw.trim() !== ""
+          ? Number(limitRaw)
+          : 20;
+      if (!Number.isFinite(limit) || !Number.isInteger(limit) || limit < 1) {
+        return httpResponse(400, "Invalid limit", {}, res);
+      }
+      const cappedLimit = Math.min(limit, 100);
+
+      const query: Record<string, unknown> = { belonging: belonging._id };
+      if (typeof cursorRaw === "string" && cursorRaw.trim() !== "") {
+        if (!mongoose.isValidObjectId(cursorRaw)) {
+          return httpResponse(400, "Invalid cursor", {}, res);
+        }
+        query._id = { $lt: new mongoose.Types.ObjectId(cursorRaw) };
+      }
+
+      const docs = await BelongingEvent.find(query)
+        .sort({ _id: -1 })
+        .limit(cappedLimit + 1)
+        .populate("actor", "name email");
+
+      const hasMore = docs.length > cappedLimit;
+      const page = hasMore ? docs.slice(0, cappedLimit) : docs;
+      const nextCursor = hasMore ? String(page[page.length - 1]?._id) : null;
+
+      const events = page.map((evt) => {
+        const actorDoc = evt.actor as unknown as
+          | { name?: string; email?: string }
+          | null
+          | undefined;
+
+        return {
+          _id: String(evt._id),
+          type: evt.type,
+          createdAt: evt.createdAt.toISOString(),
+          actor: {
+            name: actorDoc?.name || "",
+            email: actorDoc?.email || "",
+          },
+          metadata: evt.metadata,
+        };
+      });
+
+      return httpResponse(200, "", { events, nextCursor }, res);
+    } catch (error) {
+      console.error(error);
+      return httpResponse(500, "Internal server error", {}, res);
+    }
+  },
+);
 
 // Delete belonging (auth required, owner only)
 router.delete(
