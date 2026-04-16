@@ -121,8 +121,11 @@ router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) =
   try {
     const grants = await Grant.find({ toUser: req.userId, status: "pending" })
       .populate("fromUser", "name email imageUrl")
+      .populate("belongingId", "title photoUrl chipUid")
       .sort({ createdAt: -1 });
-    return httpResponse(200, "ok", { grants }, res);
+
+    // Return both `requests` and `grants` to match different client expectations.
+    return httpResponse(200, "ok", { requests: grants, grants }, res);
   } catch (error) {
     console.error("Incoming grants error:", error);
     return httpResponse(500, "Internal server error", {}, res);
@@ -137,8 +140,9 @@ router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) =
   try {
     const grants = await Grant.find({ fromUser: req.userId })
       .populate("toUser", "name email imageUrl")
+      .populate("belongingId", "title photoUrl chipUid")
       .sort({ createdAt: -1 });
-    return httpResponse(200, "ok", { grants }, res);
+    return httpResponse(200, "ok", { requests: grants, grants }, res);
   } catch (error) {
     console.error("Outgoing grants error:", error);
     return httpResponse(500, "Internal server error", {}, res);
