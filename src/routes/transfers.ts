@@ -22,6 +22,16 @@ function toObjectId(id: unknown): mongoose.Types.ObjectId | null {
   return new mongoose.Types.ObjectId(id);
 }
 
+async function userSnapshot(userId: mongoose.Types.ObjectId | string) {
+  const u = await User.findById(userId).select("name email");
+  if (!u) return null;
+  return {
+    id: String(u._id),
+    name: u.name || "",
+    email: u.email || "",
+  };
+}
+
 /**
  * POST /transfers
  * body: { belongingId: string, toEmail: string, note?: string, historyNote?: string, vault?: { historyNote?: string } }
@@ -91,6 +101,24 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       chipUid: belonging.chipUid || "",
       note: noteNormalized,
     });
+
+    const [fromSnap, toSnap] = await Promise.all([
+      userSnapshot(fromUserId),
+      userSnapshot(recipient._id),
+    ]);
+    if (fromSnap && toSnap) {
+      await BelongingEvent.create({
+        belonging: belonging._id,
+        type: "belonging.transfer.requested",
+        actor: fromUserId,
+        metadata: {
+          note: noteNormalized,
+          fromUser: fromSnap,
+          toUser: toSnap,
+          source: "manual",
+        },
+      });
+    }
 
     return httpResponse(201, "Transfer created", { request }, res);
   } catch (error) {
@@ -197,27 +225,19 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     belonging.owner = request.toUser;
     await belonging.save();
 
-    const [fromUser, toUser] = await Promise.all([
-      User.findById(request.fromUser).select("name email"),
-      User.findById(request.toUser).select("name email"),
+    const [fromSnap, toSnap] = await Promise.all([
+      userSnapshot(request.fromUser),
+      userSnapshot(request.toUser),
     ]);
-    if (fromUser && toUser) {
+    if (fromSnap && toSnap) {
       await BelongingEvent.create({
         belonging: belonging._id,
-        type: "belonging.transferred",
+        type: "belonging.transfer.accepted",
         actor: req.userId,
         metadata: {
-          fromUser: {
-            id: String(fromUser._id),
-            name: fromUser.name || "",
-            email: fromUser.email || "",
-          },
-          toUser: {
-            id: String(toUser._id),
-            name: toUser.name || "",
-            email: toUser.email || "",
-          },
           note: typeof request.note === "string" ? request.note : "",
+          fromUser: fromSnap,
+          toUser: toSnap,
           source: "manual",
         },
       });
@@ -253,6 +273,27 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
     request.respondedAt = new Date();
     request.seenByRecipientAt = new Date();
     await request.save();
+
+    const belonging = await Belonging.findById(request.belongingId);
+    if (belonging) {
+      const [fromSnap, toSnap] = await Promise.all([
+        userSnapshot(request.fromUser),
+        userSnapshot(request.toUser),
+      ]);
+      if (fromSnap && toSnap) {
+        await BelongingEvent.create({
+          belonging: belonging._id,
+          type: "belonging.transfer.declined",
+          actor: req.userId,
+          metadata: {
+            note: typeof request.note === "string" ? request.note : "",
+            fromUser: fromSnap,
+            toUser: toSnap,
+            source: "manual",
+          },
+        });
+      }
+    }
 
     return httpResponse(200, "Transfer declined", { request }, res);
   } catch (error) {

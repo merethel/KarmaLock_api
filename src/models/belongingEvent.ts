@@ -1,6 +1,10 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
-export type BelongingEventType = "belonging.updated" | "belonging.transferred";
+export type BelongingEventType =
+  | "belonging.updated"
+  | "belonging.transfer.requested"
+  | "belonging.transfer.accepted"
+  | "belonging.transfer.declined";
 
 export type BelongingEventChanges = Record<
   string,
@@ -24,6 +28,7 @@ export interface IBelongingEvent extends Document {
     changes?: BelongingEventChanges;
     fromUser?: BelongingEventUserSnapshot;
     toUser?: BelongingEventUserSnapshot;
+    note?: string;
     source: "manual" | "system";
   };
   createdAt: Date;
