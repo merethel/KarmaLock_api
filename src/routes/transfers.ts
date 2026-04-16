@@ -4,7 +4,7 @@ import { httpResponse } from "../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 import Belonging from "../models/belonging.ts";
 import User from "../models/user.ts";
-import TransferRequest from "../models/transferRequest.ts";
+import Transfer from "../models/transfer.ts";
 
 const router = express.Router();
 
@@ -55,7 +55,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       return httpResponse(403, "Not allowed", {}, res);
     }
 
-    const existingPending = await TransferRequest.findOne({
+    const existingPending = await Transfer.findOne({
       belongingId,
       status: "pending",
     });
@@ -63,7 +63,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       return httpResponse(409, "Transfer already pending", {}, res);
     }
 
-    const request = await TransferRequest.create({
+    const request = await Transfer.create({
       belongingId,
       fromUser: fromUserId,
       toUser: recipient._id,
@@ -83,7 +83,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 /** GET /transfers/incoming */
 router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const requests = await TransferRequest.find({ toUser: req.userId })
+    const requests = await Transfer.find({ toUser: req.userId })
       .sort({ createdAt: -1 });
     return httpResponse(200, "Incoming transfers", { requests }, res);
   } catch (error) {
@@ -95,7 +95,8 @@ router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) =
 /** GET /transfers/outgoing */
 router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const requests = await TransferRequest.find({ fromUser: req.userId })
+    const requests = await Transfer.find({ fromUser: req.userId })
+      .populate("toUser", "name email")
       .sort({ createdAt: -1 });
     return httpResponse(200, "Outgoing transfers", { requests }, res);
   } catch (error) {
@@ -104,12 +105,52 @@ router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) =
   }
 });
 
+/**
+ * POST /transfers/outgoing/seen
+ * body: { ids: string[] }
+ * Marks accepted/declined outgoing transfers as seen by sender.
+ */
+router.post(
+  "/outgoing/seen",
+  requireAuth,
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const ids = (req.body as { ids?: unknown }).ids;
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+        return httpResponse(400, "Invalid ids", {}, res);
+      }
+      const objectIds = ids
+        .filter((id) => mongoose.isValidObjectId(id))
+        .map((id) => new mongoose.Types.ObjectId(id));
+
+      if (objectIds.length === 0) {
+        return httpResponse(200, "Seen updated", { ok: true }, res);
+      }
+
+      await Transfer.updateMany(
+        {
+          _id: { $in: objectIds },
+          fromUser: req.userId,
+          status: { $in: ["accepted", "declined"] },
+          seenBySenderAt: null,
+        },
+        { $set: { seenBySenderAt: new Date() } },
+      );
+
+      return httpResponse(200, "Seen updated", { ok: true }, res);
+    } catch (error) {
+      console.error("Outgoing seen error:", error);
+      return httpResponse(500, "Internal server error", {}, res);
+    }
+  },
+);
+
 async function loadRequestOr404(id: string, res: Response) {
   if (!mongoose.isValidObjectId(id)) {
     httpResponse(400, "Invalid id", {}, res);
     return null;
   }
-  const request = await TransferRequest.findById(id);
+  const request = await Transfer.findById(id);
   if (!request) {
     httpResponse(404, "Transfer request not found", {}, res);
     return null;
@@ -137,6 +178,9 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     await belonging.save();
 
     request.status = "accepted";
+    request.respondedAt = new Date();
+    // Recipient has effectively "seen" it by acting on it.
+    request.seenByRecipientAt = new Date();
     await request.save();
 
     return httpResponse(200, "Transfer accepted", { request }, res);
@@ -160,6 +204,8 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
     }
 
     request.status = "declined";
+    request.respondedAt = new Date();
+    request.seenByRecipientAt = new Date();
     await request.save();
 
     return httpResponse(200, "Transfer declined", { request }, res);
