@@ -32,7 +32,7 @@ async function userSnapshot(userId: mongoose.Types.ObjectId | string) {
   };
 }
 
-async function writeTransferHistoryEvent(params: {
+async function upsertTransferHistoryEvent(params: {
   belongingId: mongoose.Types.ObjectId;
   transferId: mongoose.Types.ObjectId;
   type:
@@ -50,26 +50,25 @@ async function writeTransferHistoryEvent(params: {
   ]);
   if (!fromUser || !toUser) return;
 
-  // Avoid accidental duplicates on retries/double-submits.
-  const already = await BelongingEvent.findOne({
-    belonging: params.belongingId,
-    type: params.type,
-    "metadata.transferId": String(params.transferId),
-  }).select("_id");
-  if (already) return;
-
-  await BelongingEvent.create({
-    belonging: params.belongingId,
-    type: params.type,
-    actor: params.actorId,
-    metadata: {
-      transferId: String(params.transferId),
-      note: typeof params.note === "string" ? params.note : "",
-      fromUser,
-      toUser,
-      source: "manual",
+  // One event per transfer. Starts as "requested" and is updated to accepted/declined.
+  await BelongingEvent.findOneAndUpdate(
+    {
+      belonging: params.belongingId,
+      "metadata.transferId": String(params.transferId),
     },
-  });
+    {
+      $set: {
+        type: params.type,
+        actor: params.actorId,
+        "metadata.transferId": String(params.transferId),
+        "metadata.note": typeof params.note === "string" ? params.note : "",
+        "metadata.fromUser": fromUser,
+        "metadata.toUser": toUser,
+        "metadata.source": "manual",
+      },
+    },
+    { upsert: true, setDefaultsOnInsert: true },
+  );
 }
 
 /**
@@ -142,8 +141,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       note: noteNormalized,
     });
 
-    // Only the "requested" event carries the note to avoid duplicate note display in reports.
-    await writeTransferHistoryEvent({
+    await upsertTransferHistoryEvent({
       belongingId: belonging._id,
       transferId: request._id,
       type: "belonging.transfer.requested",
@@ -258,14 +256,14 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     belonging.owner = request.toUser;
     await belonging.save();
 
-    await writeTransferHistoryEvent({
+    await upsertTransferHistoryEvent({
       belongingId: belonging._id,
       transferId: request._id,
       type: "belonging.transfer.accepted",
       actorId: req.userId!,
       fromUserId: request.fromUser,
       toUserId: request.toUser,
-      // Intentionally omit note here (note lives on "requested" event).
+      note: typeof request.note === "string" ? request.note : "",
     });
 
     request.status = "accepted";
@@ -301,14 +299,14 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
 
     const belonging = await Belonging.findById(request.belongingId);
     if (belonging) {
-      await writeTransferHistoryEvent({
+      await upsertTransferHistoryEvent({
         belongingId: belonging._id,
         transferId: request._id,
         type: "belonging.transfer.declined",
         actorId: req.userId!,
         fromUserId: request.fromUser,
         toUserId: request.toUser,
-        // Intentionally omit note here (note lives on "requested" event).
+        note: typeof request.note === "string" ? request.note : "",
       });
     }
 
