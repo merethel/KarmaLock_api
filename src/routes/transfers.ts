@@ -24,7 +24,7 @@ function toObjectId(id: unknown): mongoose.Types.ObjectId | null {
 
 /**
  * POST /transfers
- * body: { belongingId: string, toEmail: string, note?: string }
+ * body: { belongingId: string, toEmail: string, note?: string, historyNote?: string, vault?: { historyNote?: string } }
  */
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
@@ -32,7 +32,16 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       (req.body as { belongingId?: unknown }).belongingId,
     );
     const toEmail = (req.body as { toEmail?: unknown }).toEmail;
-    const note = (req.body as { note?: unknown }).note;
+    const body = req.body as {
+      note?: unknown;
+      historyNote?: unknown;
+      vault?: unknown;
+    };
+    const vaultHistoryNote =
+      body.vault && typeof body.vault === "object" && !Array.isArray(body.vault)
+        ? (body.vault as Record<string, unknown>).historyNote
+        : undefined;
+    const note = body.note ?? body.historyNote ?? vaultHistoryNote;
 
     if (!belongingId) {
       return httpResponse(400, "Invalid belongingId", {}, res);
