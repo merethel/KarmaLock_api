@@ -1,6 +1,6 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
-export type BelongingEventType = "belonging.updated";
+export type BelongingEventType = "belonging.updated" | "belonging.transferred";
 
 export type BelongingEventChanges = Record<
   string,
@@ -10,12 +10,20 @@ export type BelongingEventChanges = Record<
   }
 >;
 
+export type BelongingEventUserSnapshot = {
+  id: string;
+  name: string;
+  email: string;
+};
+
 export interface IBelongingEvent extends Document {
   belonging: Types.ObjectId;
   type: BelongingEventType;
   actor: Types.ObjectId;
   metadata: {
-    changes: BelongingEventChanges;
+    changes?: BelongingEventChanges;
+    fromUser?: BelongingEventUserSnapshot;
+    toUser?: BelongingEventUserSnapshot;
     source: "manual" | "system";
   };
   createdAt: Date;
@@ -28,7 +36,9 @@ const BelongingEventSchema = new Schema(
     type: { type: String, required: true },
     actor: { type: Schema.Types.ObjectId, ref: "User", required: true },
     metadata: {
-      changes: { type: Schema.Types.Mixed, required: true, default: {} },
+      changes: { type: Schema.Types.Mixed, required: false, default: undefined },
+      fromUser: { type: Schema.Types.Mixed, required: false, default: undefined },
+      toUser: { type: Schema.Types.Mixed, required: false, default: undefined },
       source: { type: String, required: true, default: "manual" },
     },
   },

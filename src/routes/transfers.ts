@@ -5,6 +5,7 @@ import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 import Belonging from "../models/belonging.ts";
 import User from "../models/user.ts";
 import Transfer from "../models/transfer.ts";
+import BelongingEvent from "../models/belongingEvent.ts";
 
 const router = express.Router();
 
@@ -176,6 +177,31 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
 
     belonging.owner = request.toUser;
     await belonging.save();
+
+    const [fromUser, toUser] = await Promise.all([
+      User.findById(request.fromUser).select("name email"),
+      User.findById(request.toUser).select("name email"),
+    ]);
+    if (fromUser && toUser) {
+      await BelongingEvent.create({
+        belonging: belonging._id,
+        type: "belonging.transferred",
+        actor: req.userId,
+        metadata: {
+          fromUser: {
+            id: String(fromUser._id),
+            name: fromUser.name || "",
+            email: fromUser.email || "",
+          },
+          toUser: {
+            id: String(toUser._id),
+            name: toUser.name || "",
+            email: toUser.email || "",
+          },
+          source: "manual",
+        },
+      });
+    }
 
     request.status = "accepted";
     request.respondedAt = new Date();
