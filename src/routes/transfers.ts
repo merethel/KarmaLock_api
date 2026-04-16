@@ -344,18 +344,11 @@ router.post("/:id/cancel", requireAuth, async (req: AuthedRequest, res: Response
     request.seenBySenderAt = new Date();
     await request.save();
 
-    const belonging = await Belonging.findById(request.belongingId);
-    if (belonging) {
-      await upsertTransferHistoryEvent({
-        belongingId: belonging._id,
-        transferId: request._id,
-        type: "belonging.transfer.cancelled",
-        actorId: req.userId!,
-        fromUserId: request.fromUser,
-        toUserId: request.toUser,
-        note: typeof request.note === "string" ? request.note : "",
-      });
-    }
+    // Cancelled transfers should not show up in belonging history.
+    await BelongingEvent.deleteOne({
+      belonging: request.belongingId,
+      "metadata.transferId": String(request._id),
+    });
 
     return httpResponse(200, "Transfer cancelled", { request }, res);
   } catch (error) {
