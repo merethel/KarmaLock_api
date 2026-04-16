@@ -85,6 +85,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const requests = await Transfer.find({ toUser: req.userId })
+      .populate("fromUser", "name email")
       .sort({ createdAt: -1 });
     return httpResponse(200, "Incoming transfers", { requests }, res);
   } catch (error) {
