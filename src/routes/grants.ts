@@ -198,13 +198,18 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
     if (String(grant.toUser) !== String(req.userId)) {
       return httpResponse(403, "Not allowed", {}, res);
     }
-    if (grant.status !== "pending") {
-      return httpResponse(409, "Grant is not pending", { grant }, res);
+    // Idempotent:
+    // - pending -> declined
+    // - already declined/revoked -> return as-is
+    // - active -> must use /revoke (unsubscribe)
+    if (grant.status === "active") {
+      return httpResponse(409, "Grant is active; use revoke to unsubscribe", { grant }, res);
     }
-
-    grant.status = "declined";
-    grant.respondedAt = new Date();
-    await grant.save();
+    if (grant.status === "pending") {
+      grant.status = "declined";
+      grant.respondedAt = new Date();
+      await grant.save();
+    }
 
     return httpResponse(200, "ok", { grant }, res);
   } catch (error) {
