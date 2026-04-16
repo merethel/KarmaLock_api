@@ -2,10 +2,23 @@ import express, { Response } from "express";
 import mongoose from "mongoose";
 import Belonging from "../models/belonging.ts";
 import BelongingEvent from "../models/belongingEvent.ts";
+import Grant from "../models/grant.ts";
 import { httpResponse } from "../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 
 const router = express.Router();
+
+async function hasActiveGrantAccess(params: {
+  belongingId: mongoose.Types.ObjectId | string;
+  userId: string;
+}): Promise<boolean> {
+  const g = await Grant.findOne({
+    belongingId: params.belongingId,
+    toUser: params.userId,
+    status: "active",
+  }).select("_id");
+  return Boolean(g);
+}
 
 function parseExpectedVersion(req: AuthedRequest): number | null {
   const header = req.headers["if-match"];
@@ -202,9 +215,15 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 // List my belongings (auth required)
 router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const items = await Belonging.find({ owner: req.userId }).sort({
-      createdAt: -1,
-    });
+    const myId = req.userId!;
+    const grants = await Grant.find({ toUser: myId, status: "active" }).select(
+      "belongingId",
+    );
+    const grantedIds = grants.map((g) => g.belongingId);
+
+    const items = await Belonging.find({
+      $or: [{ owner: myId }, { _id: { $in: grantedIds } }],
+    }).sort({ createdAt: -1 });
     return httpResponse(200, "Belongings fetched", { items }, res);
   } catch (error) {
     console.error(error);
@@ -212,7 +231,7 @@ router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-// Get belonging by id (auth required, owner only)
+// Get belonging by id (auth required, owner or active grant)
 router.get("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -224,7 +243,11 @@ router.get("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
     if (!item) return httpResponse(404, "Belonging not found", {}, res);
 
     if (String(item.owner) !== String(req.userId)) {
-      return httpResponse(403, "Not allowed", {}, res);
+      const ok = await hasActiveGrantAccess({
+        belongingId: item._id,
+        userId: req.userId!,
+      });
+      if (!ok) return httpResponse(403, "Not allowed", {}, res);
     }
 
     return httpResponse(200, "Belonging fetched", { item }, res);
@@ -485,7 +508,7 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-// Get belonging history (auth required, owner only)
+// Get belonging history (auth required, owner or active grant)
 router.get(
   "/:id/history",
   requireAuth,
@@ -499,7 +522,11 @@ router.get(
       const belonging = await Belonging.findById(id).select("owner");
       if (!belonging) return httpResponse(404, "Belonging not found", {}, res);
       if (String(belonging.owner) !== String(req.userId)) {
-        return httpResponse(403, "Not allowed", {}, res);
+        const ok = await hasActiveGrantAccess({
+          belongingId: belonging._id,
+          userId: req.userId!,
+        });
+        if (!ok) return httpResponse(403, "Not allowed", {}, res);
       }
 
       const limitRaw = req.query.limit;
