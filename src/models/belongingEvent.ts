@@ -44,6 +44,7 @@ const BelongingEventSchema = new Schema(
       changes: { type: Schema.Types.Mixed, required: false, default: undefined },
       fromUser: { type: Schema.Types.Mixed, required: false, default: undefined },
       toUser: { type: Schema.Types.Mixed, required: false, default: undefined },
+      note: { type: String, required: false, default: "" },
       source: { type: String, required: true, default: "manual" },
     },
   },
