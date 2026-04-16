@@ -182,6 +182,38 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
 });
 
 /**
+ * POST /grants/:id/decline
+ * Recipient-only: pending -> declined
+ */
+router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return httpResponse(400, "Invalid id", {}, res);
+    }
+
+    const grant = await Grant.findById(id);
+    if (!grant) return httpResponse(404, "Grant not found", {}, res);
+
+    if (String(grant.toUser) !== String(req.userId)) {
+      return httpResponse(403, "Not allowed", {}, res);
+    }
+    if (grant.status !== "pending") {
+      return httpResponse(409, "Grant is not pending", { grant }, res);
+    }
+
+    grant.status = "declined";
+    grant.respondedAt = new Date();
+    await grant.save();
+
+    return httpResponse(200, "ok", { grant }, res);
+  } catch (error) {
+    console.error("Decline grant error:", error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+/**
  * POST /grants/:id/revoke
  * Recipient-only unsubscribe: active -> revoked
  */

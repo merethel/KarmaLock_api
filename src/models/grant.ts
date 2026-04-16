@@ -1,6 +1,6 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
-export type GrantStatus = "pending" | "active" | "revoked";
+export type GrantStatus = "pending" | "active" | "revoked" | "declined";
 
 export interface IGrant extends Document {
   belongingId: Types.ObjectId;
@@ -33,7 +33,7 @@ const GrantSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ["pending", "active", "revoked"],
+      enum: ["pending", "active", "revoked", "declined"],
       default: "pending",
       index: true,
     },
