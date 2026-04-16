@@ -39,7 +39,18 @@ const BelongingSchema = new Schema(
     stolenAt: { type: Date, default: null },
     stolenLocation: { type: String, default: "" },
   },
-  { timestamps: true },
+  {
+    timestamps: true,
+    optimisticConcurrency: true,
+    toJSON: {
+      transform: (_doc, ret) => {
+        const out = ret as Record<string, unknown>;
+        out.version = (out.__v as number | undefined) ?? 0;
+        delete out.__v;
+        return out;
+      },
+    },
+  },
 );
 
 export default mongoose.model<IBelonging>("Belonging", BelongingSchema);

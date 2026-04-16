@@ -7,6 +7,28 @@ import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 
 const router = express.Router();
 
+function parseExpectedVersion(req: AuthedRequest): number | null {
+  const header = req.headers["if-match"];
+  const body = req.body as
+    | { version?: unknown; expectedVersion?: unknown }
+    | undefined;
+
+  const raw =
+    (typeof header === "string" ? header : undefined) ??
+    (body?.expectedVersion ?? body?.version);
+
+  if (raw === undefined || raw === null) return null;
+
+  const n =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string"
+        ? Number(raw.trim())
+        : NaN;
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) return null;
+  return n;
+}
+
 function toComparable(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
   if (value && typeof value === "object") {
@@ -222,6 +244,23 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       return httpResponse(403, "Not allowed", {}, res);
     }
 
+    const expectedVersion = parseExpectedVersion(req);
+    if (expectedVersion === null) {
+      return httpResponse(
+        400,
+        "Missing or invalid expected version (send If-Match header or body.version)",
+        {},
+        res,
+      );
+    }
+    const currentVersion =
+      typeof (item as unknown as { __v?: unknown }).__v === "number"
+        ? ((item as unknown as { __v: number }).__v ?? 0)
+        : 0;
+    if (currentVersion !== expectedVersion) {
+      return httpResponse(409, "Belonging was updated by someone else", {}, res);
+    }
+
     const before = item.toObject({ depopulate: true });
 
     const {
@@ -320,7 +359,19 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       item.stolenAt = item.isStolen ? new Date() : null;
     }
 
-    await item.save();
+    try {
+      await item.save();
+    } catch (error) {
+      if (error instanceof mongoose.Error.VersionError) {
+        return httpResponse(
+          409,
+          "Belonging was updated by someone else",
+          {},
+          res,
+        );
+      }
+      throw error;
+    }
 
     const changes: Record<string, { from: unknown; to: unknown }> = {};
 

@@ -254,7 +254,14 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     if (!belonging) return httpResponse(404, "Belonging not found", {}, res);
 
     belonging.owner = request.toUser;
-    await belonging.save();
+    try {
+      await belonging.save();
+    } catch (error) {
+      if (error instanceof mongoose.Error.VersionError) {
+        return httpResponse(409, "Belonging was updated by someone else", {}, res);
+      }
+      throw error;
+    }
 
     await upsertTransferHistoryEvent({
       belongingId: belonging._id,
