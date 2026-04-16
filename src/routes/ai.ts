@@ -1,6 +1,7 @@
 // routes/ai.ts — Google Gemini (multimodal) only
 import express, { NextFunction, Request, Response } from "express";
 import multer, { MulterError } from "multer";
+import sharp from "sharp";
 import { httpResponse } from "../lib/httpResponse.ts";
 
 const router = express.Router();
@@ -8,6 +9,46 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
 });
+
+const MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024;
+
+async function downsizeForAi(
+  input: Buffer,
+  mimeType: string,
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  // Standardize to JPEG for smaller payloads and broad model support.
+  // Also auto-rotate based on EXIF.
+  let pipeline = sharp(input, { failOn: "none" }).rotate();
+
+  // Keep a reasonable max dimension. (Large images waste tokens/bandwidth.)
+  pipeline = pipeline.resize({
+    width: 1600,
+    height: 1600,
+    fit: "inside",
+    withoutEnlargement: true,
+  });
+
+  // Try descending qualities until we fit under the size cap.
+  const qualities = [80, 70, 60, 50, 40, 30];
+  for (const q of qualities) {
+    const out = await pipeline.jpeg({ quality: q, mozjpeg: true }).toBuffer();
+    if (out.length <= MAX_AI_IMAGE_BYTES) {
+      return { buffer: out, mimeType: "image/jpeg" };
+    }
+  }
+
+  // If still too big, shrink further and retry.
+  const smaller = sharp(input, { failOn: "none" })
+    .rotate()
+    .resize({
+      width: 1024,
+      height: 1024,
+      fit: "inside",
+      withoutEnlargement: true,
+    });
+  const out = await smaller.jpeg({ quality: 30, mozjpeg: true }).toBuffer();
+  return { buffer: out, mimeType: "image/jpeg" };
+}
 
 const GEMINI_API_BASE =
   process.env.GEMINI_API_BASE?.replace(/\/$/, "") ||
@@ -433,8 +474,11 @@ router.post(
         }
       }
 
-      const base64s = files.map((f) => f.buffer.toString("base64"));
-      const mimeTypes = files.map((f) => f.mimetype);
+      const processed = await Promise.all(
+        files.map((f) => downsizeForAi(f.buffer, f.mimetype)),
+      );
+      const base64s = processed.map((p) => p.buffer.toString("base64"));
+      const mimeTypes = processed.map((p) => p.mimeType);
       await runDescribeBelonging(base64s, mimeTypes, 3, res);
     } catch (e) {
       console.error("describe-belonging:", e);
@@ -465,8 +509,9 @@ router.post(
         return httpResponse(400, "Image upload was empty", {}, res);
       }
 
-      const base64s = [req.file.buffer.toString("base64")];
-      const mimeTypes = [req.file.mimetype];
+      const processed = await downsizeForAi(req.file.buffer, req.file.mimetype);
+      const base64s = [processed.buffer.toString("base64")];
+      const mimeTypes = [processed.mimeType];
       await runDescribeBelonging(base64s, mimeTypes, 1, res);
     } catch (e) {
       console.error("describe-belonging-photo:", e);
