@@ -5,7 +5,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "nodemon --stage local",
-    "start": "node --loader ts-node/esm src/index.ts",
+    "start": "node --import tsx src/index.ts",
     "build": "tsc"
   },
   "author": "",
@@ -24,6 +24,7 @@
     "multer": "^2.1.0",
     "sharp": "^0.34.0",
     "ts-node": "^10.9.2",
+    "tsx": "^4.20.5",
     "typescript": "^5.7.2"
   },
   "devDependencies": {
