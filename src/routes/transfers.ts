@@ -24,12 +24,15 @@ function toObjectId(id: unknown): mongoose.Types.ObjectId | null {
 
 /**
  * POST /transfers
- * body: { belongingId: string, toEmail: string }
+ * body: { belongingId: string, toEmail: string, note?: string }
  */
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const belongingId = toObjectId((req.body as { belongingId?: unknown }).belongingId);
+    const belongingId = toObjectId(
+      (req.body as { belongingId?: unknown }).belongingId,
+    );
     const toEmail = (req.body as { toEmail?: unknown }).toEmail;
+    const note = (req.body as { note?: unknown }).note;
 
     if (!belongingId) {
       return httpResponse(400, "Invalid belongingId", {}, res);
@@ -37,6 +40,11 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
     if (!isValidEmail(toEmail)) {
       return httpResponse(400, "Invalid toEmail", {}, res);
     }
+    if (note !== undefined && typeof note !== "string") {
+      return httpResponse(400, "Invalid note", {}, res);
+    }
+    const noteNormalized =
+      typeof note === "string" ? note.trim().slice(0, 500) : "";
 
     const fromUserId = req.userId!;
     const sender = await User.findById(fromUserId).select("email");
@@ -72,6 +80,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       title: belonging.title || "",
       photoUrl: belonging.photoUrl || "",
       chipUid: belonging.chipUid || "",
+      note: noteNormalized,
     });
 
     return httpResponse(201, "Transfer created", { request }, res);
@@ -199,6 +208,7 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
             name: toUser.name || "",
             email: toUser.email || "",
           },
+          note: typeof request.note === "string" ? request.note : "",
           source: "manual",
         },
       });

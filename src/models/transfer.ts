@@ -16,6 +16,7 @@ export interface ITransfer extends Document {
   title?: string;
   photoUrl?: string;
   chipUid?: string;
+  note?: string;
 }
 
 const TransferSchema = new Schema(
@@ -50,6 +51,7 @@ const TransferSchema = new Schema(
     title: { type: String, default: "" },
     photoUrl: { type: String, default: "" },
     chipUid: { type: String, default: "" },
+    note: { type: String, default: "" },
   },
   { timestamps: true },
 );
