@@ -431,7 +431,12 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
     const item = await Belonging.findById(req.params.id);
     if (!item) return httpResponse(404, "Belonging not found", {}, res);
 
-    if (String(item.owner) !== String(req.userId)) {
+    const me = req.userId!;
+    const isOwner = String(item.owner) === String(me);
+    const hasGrant = isOwner
+      ? false
+      : await hasActiveGrantAccess({ belongingId: item._id, userId: me });
+    if (!isOwner && !hasGrant) {
       return httpResponse(403, "Not allowed", {}, res);
     }
 
@@ -664,7 +669,7 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
       await BelongingEvent.create({
         belonging: item._id,
         type: "belonging.updated",
-        actor: req.userId,
+        actor: me,
         metadata: { changes, source: "manual" },
       });
     }
