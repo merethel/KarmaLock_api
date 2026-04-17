@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import Belonging from "../models/belonging.ts";
 import BelongingEvent from "../models/belongingEvent.ts";
 import Grant from "../models/grant.ts";
+import User from "../models/user.ts";
 import { httpResponse } from "../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
 
@@ -18,6 +19,61 @@ async function hasActiveGrantAccess(params: {
     status: "active",
   }).select("_id");
   return Boolean(g);
+}
+
+async function getActiveGrantId(params: {
+  belongingId: mongoose.Types.ObjectId | string;
+  userId: string;
+}): Promise<string | null> {
+  const g = await Grant.findOne({
+    belongingId: params.belongingId,
+    toUser: params.userId,
+    status: "active",
+  }).select("_id");
+  return g ? String(g._id) : null;
+}
+
+function userSnapshot(u: { _id: unknown; name?: string; email?: string }) {
+  return {
+    id: String(u._id),
+    name: u.name || "",
+    email: u.email || "",
+  };
+}
+
+async function buildSharedWith(params: {
+  ownerUserId: string;
+  belongingIds: mongoose.Types.ObjectId[];
+  statuses: Array<"pending" | "active" | "declined" | "revoked">;
+}): Promise<Map<string, Array<{ user: { id: string; name: string; email: string }; grantId: string; status: string }>>> {
+  if (params.belongingIds.length === 0) return new Map();
+
+  const grants = await Grant.find({
+    fromUser: params.ownerUserId,
+    belongingId: { $in: params.belongingIds },
+    status: { $in: params.statuses },
+  })
+    .populate("toUser", "name email")
+    .select("belongingId toUser status");
+
+  const byBelongingId = new Map<
+    string,
+    Array<{ user: { id: string; name: string; email: string }; grantId: string; status: string }>
+  >();
+
+  for (const g of grants) {
+    const key = String(g.belongingId);
+    const arr = byBelongingId.get(key) || [];
+    const toUserDoc = g.toUser as unknown as { _id: unknown; name?: string; email?: string };
+    arr.push({
+      user: userSnapshot(toUserDoc),
+      grantId: String(g._id),
+      status: String(g.status),
+    });
+    byBelongingId.set(key, arr);
+  }
+
+  return byBelongingId;
 }
 
 function parseExpectedVersion(req: AuthedRequest): number | null {
@@ -224,23 +280,37 @@ router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
     const grantedIds = activeGrants.map((g) => g.belongingId);
     const grantedItems =
       grantedIds.length > 0
-        ? await Belonging.find({ _id: { $in: grantedIds } }).sort({ createdAt: -1 })
+        ? await Belonging.find({ _id: { $in: grantedIds } })
+            .populate("owner", "name email")
+            .sort({ createdAt: -1 })
         : [];
 
     const grantByBelongingId = new Map(
       activeGrants.map((g) => [String(g.belongingId), String(g._id)]),
     );
 
+    const ownedIds = ownedItems.map((b) => b._id);
+    const sharedWithByBelongingId = await buildSharedWith({
+      ownerUserId: myId,
+      belongingIds: ownedIds,
+      statuses: ["pending", "active"],
+    });
+
     const items = [
       ...ownedItems.map((it) => ({
         ...it.toJSON(),
         accessRole: "owner" as const,
+        sharedWith: sharedWithByBelongingId.get(String(it._id)) || [],
       })),
-      ...grantedItems.map((it) => ({
-        ...it.toJSON(),
-        accessRole: "granted" as const,
-        grantId: grantByBelongingId.get(String(it._id)) || null,
-      })),
+      ...grantedItems.map((it) => {
+        const ownerDoc = it.owner as unknown as { _id: unknown; name?: string; email?: string };
+        return {
+          ...it.toJSON(),
+          accessRole: "granted" as const,
+          grantId: grantByBelongingId.get(String(it._id)) || null,
+          ownerUser: ownerDoc?._id ? userSnapshot(ownerDoc) : null,
+        };
+      }),
     ].sort((a, b) => {
       const aCreatedAt = (a as Record<string, unknown>).createdAt;
       const bCreatedAt = (b as Record<string, unknown>).createdAt;
@@ -250,6 +320,47 @@ router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
     });
 
     return httpResponse(200, "Belongings fetched", { items }, res);
+  } catch (error) {
+    console.error(error);
+    return httpResponse(500, "Internal server error", {}, res);
+  }
+});
+
+// Get belonging sharing (auth required, owner or active grant)
+router.get("/:id/sharing", requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return httpResponse(400, "Invalid id", {}, res);
+    }
+
+    const belonging = await Belonging.findById(id).select("owner");
+    if (!belonging) return httpResponse(404, "Belonging not found", {}, res);
+
+    const me = req.userId!;
+    const isOwner = String(belonging.owner) === String(me);
+    if (!isOwner) {
+      const ok = await hasActiveGrantAccess({ belongingId: belonging._id, userId: me });
+      if (!ok) return httpResponse(403, "Not allowed", {}, res);
+    }
+
+    const owner = await User.findById(belonging.owner).select("name email");
+    const statuses = isOwner ? (["pending", "active"] as const) : (["active"] as const);
+    const sharedWithByBelongingId = await buildSharedWith({
+      ownerUserId: String(belonging.owner),
+      belongingIds: [belonging._id],
+      statuses: [...statuses],
+    });
+
+    return httpResponse(
+      200,
+      "ok",
+      {
+        ownerUser: owner ? userSnapshot(owner) : null,
+        sharedWith: sharedWithByBelongingId.get(String(belonging._id)) || [],
+      },
+      res,
+    );
   } catch (error) {
     console.error(error);
     return httpResponse(500, "Internal server error", {}, res);
@@ -267,15 +378,47 @@ router.get("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
     const item = await Belonging.findById(id);
     if (!item) return httpResponse(404, "Belonging not found", {}, res);
 
-    if (String(item.owner) !== String(req.userId)) {
-      const ok = await hasActiveGrantAccess({
-        belongingId: item._id,
-        userId: req.userId!,
+    const me = req.userId!;
+    const isOwner = String(item.owner) === String(me);
+
+    if (isOwner) {
+      const sharedWithByBelongingId = await buildSharedWith({
+        ownerUserId: me,
+        belongingIds: [item._id],
+        statuses: ["pending", "active"],
       });
-      if (!ok) return httpResponse(403, "Not allowed", {}, res);
+      return httpResponse(
+        200,
+        "Belonging fetched",
+        {
+          item: {
+            ...item.toJSON(),
+            accessRole: "owner",
+            sharedWith: sharedWithByBelongingId.get(String(item._id)) || [],
+          },
+        },
+        res,
+      );
     }
 
-    return httpResponse(200, "Belonging fetched", { item }, res);
+    const grantId = await getActiveGrantId({ belongingId: item._id, userId: me });
+    if (!grantId) return httpResponse(403, "Not allowed", {}, res);
+
+    const owner = await User.findById(item.owner).select("name email");
+
+    return httpResponse(
+      200,
+      "Belonging fetched",
+      {
+        item: {
+          ...item.toJSON(),
+          accessRole: "granted",
+          grantId,
+          ownerUser: owner ? userSnapshot(owner) : null,
+        },
+      },
+      res,
+    );
   } catch (error) {
     console.error(error);
     return httpResponse(500, "Internal server error", {}, res);
