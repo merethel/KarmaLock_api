@@ -9,6 +9,8 @@ export interface IGrant extends Document {
   status: GrantStatus;
   respondedAt?: Date | null;
   revokedAt?: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const GrantSchema = new Schema(

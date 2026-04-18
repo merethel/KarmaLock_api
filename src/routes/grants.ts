@@ -169,17 +169,69 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 
 /**
  * GET /grants/incoming
- * Pending requests where toUser = me
+ * - Pending invites where toUser = me
+ * - Recent revoked grants where toUser = me (so recipients can see "access removed"
+ *   when the owner revokes; client excludes self-unsubscribe via selfRevokedGrantIds)
+ *
+ * Query:
+ * - includeRevoked=true|false (default true)
+ * - revokedWithinDays=1..90 (default 30) — only revoked with revokedAt >= now - N days
  */
 router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const grants = await Grant.find({ toUser: req.userId, status: "pending" })
+    const includeRevokedRaw = req.query.includeRevoked;
+    const includeRevoked =
+      includeRevokedRaw === undefined ||
+      includeRevokedRaw === null ||
+      String(includeRevokedRaw).toLowerCase() === "true" ||
+      String(includeRevokedRaw) === "1";
+
+    let revokedWithinDays = 30;
+    const daysRaw = req.query.revokedWithinDays;
+    if (typeof daysRaw === "string" && daysRaw.trim() !== "") {
+      const n = Number(daysRaw);
+      if (Number.isFinite(n) && Number.isInteger(n) && n >= 1 && n <= 90) {
+        revokedWithinDays = n;
+      }
+    }
+
+    const pending = await Grant.find({ toUser: req.userId, status: "pending" })
       .populate("fromUser", "name email imageUrl")
       .populate("belongingId", "title photoUrl chipUid")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .exec();
+
+    let revoked: typeof pending = [];
+    if (includeRevoked) {
+      const since = new Date(
+        Date.now() - revokedWithinDays * 24 * 60 * 60 * 1000,
+      );
+      revoked = await Grant.find({
+        toUser: req.userId,
+        status: "revoked",
+        revokedAt: { $gte: since, $ne: null },
+      })
+        .populate("fromUser", "name email imageUrl")
+        .populate("belongingId", "title photoUrl chipUid")
+        .sort({ revokedAt: -1 })
+        .exec();
+    }
+
+    const activityTime = (g: (typeof pending)[0]) => {
+      const r = g.revokedAt;
+      const p = g.respondedAt;
+      const u = g.updatedAt;
+      const c = g.createdAt;
+      const d = r || p || u || c;
+      return d instanceof Date ? d.getTime() : 0;
+    };
+
+    const merged = [...pending, ...revoked].sort(
+      (a, b) => activityTime(b) - activityTime(a),
+    );
 
     // Return both `requests` and `grants` to match different client expectations.
-    return httpResponse(200, "ok", { requests: grants, grants }, res);
+    return httpResponse(200, "ok", { requests: merged, grants: merged }, res);
   } catch (error) {
     console.error("Incoming grants error:", error);
     return httpResponse(500, "Internal server error", {}, res);
