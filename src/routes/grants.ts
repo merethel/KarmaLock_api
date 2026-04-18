@@ -10,10 +10,11 @@ import BelongingEvent from "../models/belongingEvent.ts";
 const router = express.Router();
 
 type GrantHistoryEventType =
-  | "grant.created"
-  | "grant.accepted"
-  | "grant.declined"
-  | "grant.revoked";
+  | "belonging.grant.created"
+  | "belonging.grant.accepted"
+  | "belonging.grant.declined"
+  | "belonging.grant.revoked"
+  | "belonging.grant.invite_cancelled";
 
 async function userSnapshotForEvent(userId: mongoose.Types.ObjectId | string) {
   const u = await User.findById(userId).select("name email");
@@ -121,7 +122,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
     await writeGrantBelongingEvent({
       belongingId: belonging._id,
       actorId: req.userId!,
-      type: "grant.created",
+      type: "belonging.grant.created",
       fromUserId: req.userId!,
       toUserId: recipient._id,
       grantId: String(grant._id),
@@ -217,10 +218,15 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     if (!grant) return httpResponse(404, "Grant not found", {}, res);
 
     if (String(grant.toUser) !== String(req.userId)) {
-      return httpResponse(403, "Not allowed", {}, res);
+      return httpResponse(403, "Only the grant recipient can accept this invite", {}, res);
     }
     if (grant.status !== "pending") {
-      return httpResponse(409, "Grant is not pending", { grant }, res);
+      return httpResponse(
+        409,
+        "Grant is not pending; it may have already been accepted or cancelled",
+        { grant },
+        res,
+      );
     }
 
     grant.status = "active";
@@ -230,7 +236,7 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     await writeGrantBelongingEvent({
       belongingId: grant.belongingId,
       actorId: req.userId!,
-      type: "grant.accepted",
+      type: "belonging.grant.accepted",
       fromUserId: grant.fromUser,
       toUserId: grant.toUser,
       grantId: String(grant._id),
@@ -258,14 +264,19 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
     if (!grant) return httpResponse(404, "Grant not found", {}, res);
 
     if (String(grant.toUser) !== String(req.userId)) {
-      return httpResponse(403, "Not allowed", {}, res);
+      return httpResponse(403, "Only the grant recipient can decline this invite", {}, res);
     }
     // Idempotent:
     // - pending -> declined
     // - already declined/revoked -> return as-is
     // - active -> must use /revoke (unsubscribe)
     if (grant.status === "active") {
-      return httpResponse(409, "Grant is active; use revoke to unsubscribe", { grant }, res);
+      return httpResponse(
+        409,
+        "This grant is already active; use POST /grants/:id/revoke to unsubscribe",
+        { grant },
+        res,
+      );
     }
     if (grant.status === "pending") {
       grant.status = "declined";
@@ -275,7 +286,7 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
       await writeGrantBelongingEvent({
         belongingId: grant.belongingId,
         actorId: req.userId!,
-        type: "grant.declined",
+        type: "belonging.grant.declined",
         fromUserId: grant.fromUser,
         toUserId: grant.toUser,
         grantId: String(grant._id),
@@ -291,23 +302,88 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
 
 /**
  * POST /grants/:id/revoke
- * Recipient-only unsubscribe: active -> revoked
+ * - Recipient: unsubscribe (active -> revoked)
+ * - Belonging owner: cancel pending invite (pending -> declined) or revoke active access (active -> revoked)
  */
 router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) {
-      return httpResponse(400, "Invalid id", {}, res);
+      return httpResponse(400, "Invalid grant id", {}, res);
     }
 
     const grant = await Grant.findById(id);
     if (!grant) return httpResponse(404, "Grant not found", {}, res);
 
-    if (String(grant.toUser) !== String(req.userId)) {
-      return httpResponse(403, "Not allowed", {}, res);
+    const belonging = await Belonging.findById(grant.belongingId).select("owner");
+    if (!belonging) {
+      return httpResponse(404, "Belonging not found for this grant", {}, res);
     }
+
+    const me = req.userId!;
+    const isOwner = String(belonging.owner) === String(me);
+    const isRecipient = String(grant.toUser) === String(me);
+
+    if (!isOwner && !isRecipient) {
+      return httpResponse(
+        403,
+        "Only the belonging owner or the grant recipient can revoke this grant",
+        { grant },
+        res,
+      );
+    }
+
+    if (isOwner) {
+      if (grant.status === "pending") {
+        grant.status = "declined";
+        grant.respondedAt = new Date();
+        await grant.save();
+
+        await writeGrantBelongingEvent({
+          belongingId: grant.belongingId,
+          actorId: me,
+          type: "belonging.grant.invite_cancelled",
+          fromUserId: grant.fromUser,
+          toUserId: grant.toUser,
+          grantId: String(grant._id),
+        });
+
+        return httpResponse(200, "Grant invite cancelled", { grant }, res);
+      }
+
+      if (grant.status === "active") {
+        grant.status = "revoked";
+        grant.revokedAt = new Date();
+        await grant.save();
+
+        await writeGrantBelongingEvent({
+          belongingId: grant.belongingId,
+          actorId: me,
+          type: "belonging.grant.revoked",
+          fromUserId: grant.fromUser,
+          toUserId: grant.toUser,
+          grantId: String(grant._id),
+        });
+
+        return httpResponse(200, "Grant revoked", { grant }, res);
+      }
+
+      return httpResponse(
+        409,
+        "Grant cannot be revoked in its current state",
+        { grant },
+        res,
+      );
+    }
+
+    // Recipient: active grants only
     if (grant.status !== "active") {
-      return httpResponse(409, "Grant is not active", { grant }, res);
+      return httpResponse(
+        409,
+        "Only active grants can be unsubscribed. Pending invites can be declined with POST /grants/:id/decline",
+        { grant },
+        res,
+      );
     }
 
     grant.status = "revoked";
@@ -316,14 +392,14 @@ router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response
 
     await writeGrantBelongingEvent({
       belongingId: grant.belongingId,
-      actorId: req.userId!,
-      type: "grant.revoked",
+      actorId: me,
+      type: "belonging.grant.revoked",
       fromUserId: grant.fromUser,
       toUserId: grant.toUser,
       grantId: String(grant._id),
     });
 
-    return httpResponse(200, "ok", { grant }, res);
+    return httpResponse(200, "Grant revoked", { grant }, res);
   } catch (error) {
     console.error("Revoke grant error:", error);
     return httpResponse(500, "Internal server error", {}, res);

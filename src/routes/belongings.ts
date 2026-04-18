@@ -45,7 +45,17 @@ async function buildSharedWith(params: {
   ownerUserId: string;
   belongingIds: mongoose.Types.ObjectId[];
   statuses: Array<"pending" | "active" | "declined" | "revoked">;
-}): Promise<Map<string, Array<{ user: { id: string; name: string; email: string }; grantId: string; status: string }>>> {
+}): Promise<
+  Map<
+    string,
+    Array<{
+      _id: string;
+      grantId: string;
+      user: { id: string; name: string; email: string };
+      status: string;
+    }>
+  >
+> {
   if (params.belongingIds.length === 0) return new Map();
 
   const grants = await Grant.find({
@@ -58,16 +68,23 @@ async function buildSharedWith(params: {
 
   const byBelongingId = new Map<
     string,
-    Array<{ user: { id: string; name: string; email: string }; grantId: string; status: string }>
+    Array<{
+      _id: string;
+      grantId: string;
+      user: { id: string; name: string; email: string };
+      status: string;
+    }>
   >();
 
   for (const g of grants) {
     const key = String(g.belongingId);
     const arr = byBelongingId.get(key) || [];
     const toUserDoc = g.toUser as unknown as { _id: unknown; name?: string; email?: string };
+    const gid = String(g._id);
     arr.push({
+      _id: gid,
+      grantId: gid,
       user: userSnapshot(toUserDoc),
-      grantId: String(g._id),
       status: String(g.status),
     });
     byBelongingId.set(key, arr);
