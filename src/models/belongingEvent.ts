@@ -1,6 +1,7 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
 export type BelongingEventType =
+  | "belonging.created"
   | "belonging.updated"
   | "belonging.transfer.requested"
   | "belonging.transfer.accepted"
@@ -31,7 +32,11 @@ export interface IBelongingEvent extends Document {
     toUser?: BelongingEventUserSnapshot;
     note?: string;
     transferId?: string;
-    source: "manual" | "system";
+    chipUid?: string;
+    title?: string;
+    /** ISO 8601 — belonging document createdAt (for reports that read metadata only) */
+    belongingCreatedAt?: string;
+    source: "manual" | "system" | "create";
   };
   createdAt: Date;
   updatedAt: Date;
@@ -48,6 +53,9 @@ const BelongingEventSchema = new Schema(
       toUser: { type: Schema.Types.Mixed, required: false, default: undefined },
       note: { type: String, required: false, default: "" },
       transferId: { type: String, required: false, default: undefined },
+      chipUid: { type: String, required: false, default: undefined },
+      title: { type: String, required: false, default: undefined },
+      belongingCreatedAt: { type: String, required: false, default: undefined },
       source: { type: String, required: true, default: "manual" },
     },
   },

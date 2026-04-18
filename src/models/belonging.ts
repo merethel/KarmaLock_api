@@ -14,6 +14,8 @@ export interface IBelonging extends Document {
   stolenLocation: string;
   photoUrl: string;
   attributes?: { estimatedValueDkk?: number; [key: string]: any };
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 // models/belonging.ts

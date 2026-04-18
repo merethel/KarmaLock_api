@@ -261,6 +261,18 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       attributes: normalizedAttrs,
     });
 
+    await BelongingEvent.create({
+      belonging: item._id,
+      type: "belonging.created",
+      actor: req.userId!,
+      metadata: {
+        source: "create",
+        chipUid: item.chipUid,
+        title: item.title,
+        belongingCreatedAt: item.createdAt.toISOString(),
+      },
+    });
+
     return httpResponse(201, "Belonging created", { item }, res);
   } catch (error) {
     console.error(error);
