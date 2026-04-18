@@ -5,8 +5,52 @@ import { httpResponse } from "../lib/httpResponse.ts";
 import Belonging from "../models/belonging.ts";
 import User from "../models/user.ts";
 import Grant from "../models/grant.ts";
+import BelongingEvent from "../models/belongingEvent.ts";
 
 const router = express.Router();
+
+type GrantHistoryEventType =
+  | "grant.created"
+  | "grant.accepted"
+  | "grant.declined"
+  | "grant.revoked";
+
+async function userSnapshotForEvent(userId: mongoose.Types.ObjectId | string) {
+  const u = await User.findById(userId).select("name email");
+  if (!u) {
+    return { id: String(userId), name: "", email: "" };
+  }
+  return {
+    id: String(u._id),
+    name: u.name || "",
+    email: u.email || "",
+  };
+}
+
+async function writeGrantBelongingEvent(params: {
+  belongingId: mongoose.Types.ObjectId;
+  actorId: string;
+  type: GrantHistoryEventType;
+  fromUserId: mongoose.Types.ObjectId | string;
+  toUserId: mongoose.Types.ObjectId | string;
+  grantId: string;
+}) {
+  const [fromUser, toUser] = await Promise.all([
+    userSnapshotForEvent(params.fromUserId),
+    userSnapshotForEvent(params.toUserId),
+  ]);
+  await BelongingEvent.create({
+    belonging: params.belongingId,
+    type: params.type,
+    actor: params.actorId,
+    metadata: {
+      source: "grant",
+      grantId: params.grantId,
+      fromUser,
+      toUser,
+    },
+  });
+}
 
 function isValidEmail(email: unknown): email is string {
   if (typeof email !== "string") return false;
@@ -51,7 +95,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 
     const recipient = await User.findOne({
       email: toEmail.trim().toLowerCase(),
-    }).select("_id email");
+    }).select("_id name email");
     if (!recipient) return httpResponse(404, "Recipient not found", {}, res);
 
     if (String(recipient._id) === String(req.userId)) {
@@ -72,6 +116,15 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
       fromUser: req.userId,
       toUser: recipient._id,
       status: "pending",
+    });
+
+    await writeGrantBelongingEvent({
+      belongingId: belonging._id,
+      actorId: req.userId!,
+      type: "grant.created",
+      fromUserId: req.userId!,
+      toUserId: recipient._id,
+      grantId: String(grant._id),
     });
 
     return httpResponse(201, "ok", { grant }, res);
@@ -174,6 +227,15 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
     grant.respondedAt = new Date();
     await grant.save();
 
+    await writeGrantBelongingEvent({
+      belongingId: grant.belongingId,
+      actorId: req.userId!,
+      type: "grant.accepted",
+      fromUserId: grant.fromUser,
+      toUserId: grant.toUser,
+      grantId: String(grant._id),
+    });
+
     return httpResponse(200, "ok", { grant }, res);
   } catch (error) {
     console.error("Accept grant error:", error);
@@ -209,6 +271,15 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
       grant.status = "declined";
       grant.respondedAt = new Date();
       await grant.save();
+
+      await writeGrantBelongingEvent({
+        belongingId: grant.belongingId,
+        actorId: req.userId!,
+        type: "grant.declined",
+        fromUserId: grant.fromUser,
+        toUserId: grant.toUser,
+        grantId: String(grant._id),
+      });
     }
 
     return httpResponse(200, "ok", { grant }, res);
@@ -242,6 +313,15 @@ router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response
     grant.status = "revoked";
     grant.revokedAt = new Date();
     await grant.save();
+
+    await writeGrantBelongingEvent({
+      belongingId: grant.belongingId,
+      actorId: req.userId!,
+      type: "grant.revoked",
+      fromUserId: grant.fromUser,
+      toUserId: grant.toUser,
+      grantId: String(grant._id),
+    });
 
     return httpResponse(200, "ok", { grant }, res);
   } catch (error) {
