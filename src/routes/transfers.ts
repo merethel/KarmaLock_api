@@ -6,6 +6,7 @@ import Belonging from "../models/belonging.ts";
 import User from "../models/user.ts";
 import Transfer from "../models/transfer.ts";
 import BelongingEvent from "../models/belongingEvent.ts";
+import Grant from "../models/grant.ts";
 
 const router = express.Router();
 
@@ -263,6 +264,22 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
       }
       throw error;
     }
+
+    // New owner must not remain a grant recipient on the same item (owner only, not collaborator).
+    const now = new Date();
+    await Grant.updateMany(
+      {
+        belongingId: belonging._id,
+        toUser: request.toUser,
+        status: { $in: ["pending", "active"] },
+      },
+      {
+        $set: {
+          status: "revoked",
+          revokedAt: now,
+        },
+      },
+    );
 
     await upsertTransferHistoryEvent({
       belongingId: belonging._id,
