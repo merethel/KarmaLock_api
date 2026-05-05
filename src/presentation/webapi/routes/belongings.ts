@@ -1,11 +1,11 @@
 import express, { Response } from "express";
 import mongoose from "mongoose";
-import Belonging from "../models/belonging.ts";
-import BelongingEvent from "../models/belongingEvent.ts";
-import Grant from "../models/grant.ts";
-import User from "../models/user.ts";
-import { httpResponse } from "../lib/httpResponse.ts";
-import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
+import Belonging from "../../../models/belonging.ts";
+import BelongingEvent from "../../../models/belongingEvent.ts";
+import Grant from "../../../models/grant.ts";
+import User from "../../../models/user.ts";
+import { httpResponse } from "../../../lib/httpResponse.ts";
+import { requireAuth, AuthedRequest } from "../../../middleware/requireAuth.ts";
 
 const router = express.Router();
 
@@ -118,7 +118,6 @@ function parseExpectedVersion(req: AuthedRequest): number | null {
 function toComparable(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
   if (value && typeof value === "object") {
-    // ObjectId (and some mongoose values) stringify nicely.
     if ("toHexString" in (value as { toHexString?: unknown })) {
       try {
         return String(value);
@@ -134,7 +133,6 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   const aa = toComparable(a);
   const bb = toComparable(b);
   if (aa === bb) return true;
-  // Shallow-ish structural compare for JSON-ish values we store (attrs).
   try {
     return JSON.stringify(aa) === JSON.stringify(bb);
   } catch {
@@ -194,7 +192,6 @@ function normalizeAttributes(input: unknown): Record<string, unknown> | null {
   return { ...(input as Record<string, unknown>) };
 }
 
-// Create belonging (auth required) — owner from token
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const {
@@ -224,7 +221,6 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
         return httpResponse(400, "Invalid photoUrl", {}, res);
       }
       if (photoUrl.length > 2000) {
-        // URLs should be short. Base64/data URLs will be huge and can OOM on small servers.
         return httpResponse(413, "Payload Too Large", {}, res);
       }
       if (!photoUrl.startsWith("https://") && !photoUrl.startsWith("http://")) {
@@ -297,7 +293,6 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-// List my belongings (auth required)
 router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const myId = req.userId!;
@@ -355,7 +350,6 @@ router.get("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-// Get belonging sharing (auth required, owner or active grant)
 router.get("/:id/sharing", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -396,7 +390,6 @@ router.get("/:id/sharing", requireAuth, async (req: AuthedRequest, res: Response
   }
 });
 
-// Get belonging by id (auth required, owner or active grant)
 router.get("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -454,7 +447,6 @@ router.get("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-// Update / mark stolen (auth required, owner only)
 router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const item = await Belonging.findById(req.params.id);
@@ -710,7 +702,6 @@ router.patch("/:id", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-// Get belonging history (auth required, owner or active grant)
 router.get(
   "/:id/history",
   requireAuth,
@@ -786,7 +777,6 @@ router.get(
   },
 );
 
-// Delete belonging (auth required, owner only)
 router.delete(
   "/:id",
   requireAuth,
@@ -809,3 +799,4 @@ router.delete(
 );
 
 export default router;
+

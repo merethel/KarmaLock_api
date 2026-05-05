@@ -45,16 +45,13 @@ const GrantSchema = new Schema(
   { timestamps: true },
 );
 
-// Idempotency: only one pending grant per (belongingId,toUser)
+// Idempotency: only one pending/active grant per (belongingId,toUser).
 GrantSchema.index(
-  { belongingId: 1, toUser: 1, status: 1 },
-  { unique: true, partialFilterExpression: { status: "pending" } },
-);
-
-// Idempotency: only one active grant per (belongingId,toUser)
-GrantSchema.index(
-  { belongingId: 1, toUser: 1, status: 1 },
-  { unique: true, partialFilterExpression: { status: "active" } },
+  { belongingId: 1, toUser: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: { $in: ["pending", "active"] } },
+  },
 );
 
 export default mongoose.model<IGrant>("Grant", GrantSchema);

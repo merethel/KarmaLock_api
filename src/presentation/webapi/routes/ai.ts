@@ -1,8 +1,8 @@
-// routes/ai.ts — Google Gemini (multimodal) only
+// presentation/webapi/routes/ai.ts — Google Gemini (multimodal) only
 import express, { NextFunction, Request, Response } from "express";
 import multer, { MulterError } from "multer";
 import sharp from "sharp";
-import { httpResponse } from "../lib/httpResponse.ts";
+import { httpResponse } from "../../../lib/httpResponse.ts";
 
 const router = express.Router();
 const upload = multer({
@@ -17,11 +17,8 @@ async function downsizeForAi(
   input: Buffer,
   mimeType: string,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
-  // Standardize to JPEG for smaller payloads and broad model support.
-  // Also auto-rotate based on EXIF.
   let pipeline = sharp(input, { failOn: "none" }).rotate();
 
-  // Keep a reasonable max dimension. (Large images waste tokens/bandwidth.)
   pipeline = pipeline.resize({
     width: 1600,
     height: 1600,
@@ -29,7 +26,6 @@ async function downsizeForAi(
     withoutEnlargement: true,
   });
 
-  // Try descending qualities until we fit under the size cap.
   const qualities = [80, 70, 60, 50, 40, 30];
   for (const q of qualities) {
     const out = await pipeline.jpeg({ quality: q, mozjpeg: true }).toBuffer();
@@ -38,7 +34,6 @@ async function downsizeForAi(
     }
   }
 
-  // If still too big, shrink further and retry.
   const smaller = sharp(input, { failOn: "none" })
     .rotate()
     .resize({
@@ -55,7 +50,6 @@ const GEMINI_API_BASE =
   process.env.GEMINI_API_BASE?.replace(/\/$/, "") ||
   "https://generativelanguage.googleapis.com/v1beta";
 
-/** AI Studio often documents GEMINI_API_KEY; some stacks use GOOGLE_* names. */
 function geminiApiKey(): string {
   return (
     process.env.GEMINI_API_KEY ||
@@ -183,7 +177,6 @@ function normalizeImageMime(mime: string | undefined): string {
   return "image/jpeg";
 }
 
-/** Request/response parts — REST JSON uses camelCase (inlineData, mimeType). */
 type GeminiPart = {
   text?: string;
   inlineData?: { mimeType: string; data: string };
@@ -214,10 +207,6 @@ function extractGeminiText(data: unknown): { text: string; blocked?: string } {
   return { text };
 }
 
-/**
- * Calls Gemini generateContent with text + N inline images.
- * Returns null if res was already sent with an error.
- */
 async function fetchGeminiVisionText(
   base64s: string[],
   mimeTypes: string[],
@@ -226,13 +215,18 @@ async function fetchGeminiVisionText(
 ): Promise<string | null> {
   const key = geminiApiKey();
   if (!key) {
-    httpResponse(500, "Gemini not configured", {
-      missing: [
-        "GEMINI_API_KEY (or GOOGLE_API_KEY / GOOGLE_GENERATIVE_AI_API_KEY)",
-      ],
-      hint:
-        "Add your key to .env in the project root and restart. For npm start, use --env-file (see package.json). On Render, set env vars in the dashboard.",
-    }, res);
+    httpResponse(
+      500,
+      "Gemini not configured",
+      {
+        missing: [
+          "GEMINI_API_KEY (or GOOGLE_API_KEY / GOOGLE_GENERATIVE_AI_API_KEY)",
+        ],
+        hint:
+          "Add your key to .env in the project root and restart. For npm start, use --env-file (see package.json). On Render, set env vars in the dashboard.",
+      },
+      res,
+    );
     return null;
   }
 
@@ -285,10 +279,12 @@ async function fetchGeminiVisionText(
         try {
           data = JSON.parse(raw);
         } catch (e) {
-          httpResponse(502, "Invalid JSON from Gemini", {
-            detail: String(e),
-            raw: raw.slice(0, 500),
-          }, res);
+          httpResponse(
+            502,
+            "Invalid JSON from Gemini",
+            { detail: String(e), raw: raw.slice(0, 500) },
+            res,
+          );
           return null;
         }
         break attemptLoop;
@@ -297,8 +293,7 @@ async function fetchGeminiVisionText(
       const retryable = r.status === 503 || r.status === 429;
       const last = attempt === maxAttempts - 1;
       if (retryable && !last) {
-        const wait =
-          baseMs * 2 ** attempt + Math.floor(Math.random() * 400);
+        const wait = baseMs * 2 ** attempt + Math.floor(Math.random() * 400);
         console.warn(
           `Gemini ${r.status} (demand/rate limit), retry ${attempt + 2}/${maxAttempts} in ${wait}ms`,
         );
@@ -321,14 +316,19 @@ async function fetchGeminiVisionText(
         r.status === 503
           ? "Gemini is temporarily overloaded — try again in a moment"
           : "Gemini API error";
-      httpResponse(clientStatus, message, {
-        status: r.status,
-        detail: detail.slice(0, 2000),
-        hint:
-          r.status === 503
-            ? "Optional: set GEMINI_MODEL to another Flash/Pro id, or increase GEMINI_MAX_RETRIES / GEMINI_RETRY_BASE_MS."
-            : undefined,
-      }, res);
+      httpResponse(
+        clientStatus,
+        message,
+        {
+          status: r.status,
+          detail: detail.slice(0, 2000),
+          hint:
+            r.status === 503
+              ? "Optional: set GEMINI_MODEL to another Flash/Pro id, or increase GEMINI_MAX_RETRIES / GEMINI_RETRY_BASE_MS."
+              : undefined,
+        },
+        res,
+      );
       return null;
     }
   } catch (e) {
@@ -374,14 +374,20 @@ async function runDescribeBelonging(
 router.get("/status", async (_req: Request, res: Response) => {
   const key = geminiApiKey();
   if (!key) {
-    return httpResponse(200, "Gemini not configured", {
-      provider: "gemini",
-      reachable: false,
-      missing: [
-        "GEMINI_API_KEY or GOOGLE_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY",
-      ],
-      hint: "https://aistudio.google.com/apikey — put the key in root .env and restart (npm run dev / npm start).",
-    }, res);
+    return httpResponse(
+      200,
+      "Gemini not configured",
+      {
+        provider: "gemini",
+        reachable: false,
+        missing: [
+          "GEMINI_API_KEY or GOOGLE_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY",
+        ],
+        hint:
+          "https://aistudio.google.com/apikey — put the key in root .env and restart (npm run dev / npm start).",
+      },
+      res,
+    );
   }
 
   try {
@@ -395,24 +401,31 @@ router.get("/status", async (_req: Request, res: Response) => {
     clearTimeout(t);
     if (!r.ok) {
       const body = await r.text();
-      return httpResponse(200, "Gemini key rejected or error", {
-        provider: "gemini",
-        reachable: false,
-        httpStatus: r.status,
-        detail: body.slice(0, 400),
-      }, res);
+      return httpResponse(
+        200,
+        "Gemini key rejected or error",
+        {
+          provider: "gemini",
+          reachable: false,
+          httpStatus: r.status,
+          detail: body.slice(0, 400),
+        },
+        res,
+      );
     }
-    return httpResponse(200, "Gemini OK", {
-      provider: "gemini",
-      reachable: true,
-      model: geminiModel(),
-    }, res);
+    return httpResponse(
+      200,
+      "Gemini OK",
+      { provider: "gemini", reachable: true, model: geminiModel() },
+      res,
+    );
   } catch (e) {
-    return httpResponse(200, "Gemini unreachable", {
-      provider: "gemini",
-      reachable: false,
-      detail: String(e),
-    }, res);
+    return httpResponse(
+      200,
+      "Gemini unreachable",
+      { provider: "gemini", reachable: false, detail: String(e) },
+      res,
+    );
   }
 });
 
@@ -465,7 +478,9 @@ router.post(
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         if (!Buffer.isBuffer(f.buffer) || f.buffer.length === 0) {
-          console.error(`Upload slot ${i}: missing buffer (size=${f.size}, mimetype=${f.mimetype})`);
+          console.error(
+            `Upload slot ${i}: missing buffer (size=${f.size}, mimetype=${f.mimetype})`,
+          );
           return httpResponse(
             400,
             "One or more images were empty. Try slightly lower camera quality or re-take the photo.",
@@ -522,3 +537,4 @@ router.post(
 );
 
 export default router;
+

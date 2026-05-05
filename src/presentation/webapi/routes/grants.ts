@@ -1,11 +1,11 @@
 import express, { Response } from "express";
 import mongoose from "mongoose";
-import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
-import { httpResponse } from "../lib/httpResponse.ts";
-import Belonging from "../models/belonging.ts";
-import User from "../models/user.ts";
-import Grant from "../models/grant.ts";
-import BelongingEvent from "../models/belongingEvent.ts";
+import { requireAuth, AuthedRequest } from "../../../middleware/requireAuth.ts";
+import { httpResponse } from "../../../lib/httpResponse.ts";
+import Belonging from "../../../models/belonging.ts";
+import User from "../../../models/user.ts";
+import Grant from "../../../models/grant.ts";
+import BelongingEvent from "../../../models/belongingEvent.ts";
 
 const router = express.Router();
 
@@ -60,10 +60,6 @@ function isValidEmail(email: unknown): email is string {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 }
 
-/**
- * POST /grants
- * body: { belongingId: string, toEmail: string, chipUid: string }
- */
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const belongingIdRaw = (req.body as { belongingId?: unknown }).belongingId;
@@ -130,7 +126,6 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
 
     return httpResponse(201, "ok", { grant }, res);
   } catch (error) {
-    // If two requests race, return the existing pending/active grant (idempotent).
     if (
       error &&
       typeof error === "object" &&
@@ -159,7 +154,7 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
           }
         }
       } catch {
-        // fallthrough to 500
+        // fallthrough
       }
     }
     console.error("Create grant error:", error);
@@ -167,16 +162,6 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-/**
- * GET /grants/incoming
- * - Pending invites where toUser = me
- * - Recent revoked grants where toUser = me (so recipients can see "access removed"
- *   when the owner revokes; client excludes self-unsubscribe via selfRevokedGrantIds)
- *
- * Query:
- * - includeRevoked=true|false (default true)
- * - revokedWithinDays=1..90 (default 30) — only revoked with revokedAt >= now - N days
- */
 router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const includeRevokedRaw = req.query.includeRevoked;
@@ -230,7 +215,6 @@ router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) =
       (a, b) => activityTime(b) - activityTime(a),
     );
 
-    // Return both `requests` and `grants` to match different client expectations.
     return httpResponse(200, "ok", { requests: merged, grants: merged }, res);
   } catch (error) {
     console.error("Incoming grants error:", error);
@@ -238,10 +222,6 @@ router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) =
   }
 });
 
-/**
- * GET /grants/outgoing
- * Requests created by me (any status)
- */
 router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const grants = await Grant.find({ fromUser: req.userId })
@@ -255,10 +235,6 @@ router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) =
   }
 });
 
-/**
- * POST /grants/:id/accept
- * Recipient-only: pending -> active
- */
 router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -301,10 +277,6 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
   }
 });
 
-/**
- * POST /grants/:id/decline
- * Recipient-only: pending -> declined
- */
 router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -318,10 +290,6 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
     if (String(grant.toUser) !== String(req.userId)) {
       return httpResponse(403, "Only the grant recipient can decline this invite", {}, res);
     }
-    // Idempotent:
-    // - pending -> declined
-    // - already declined/revoked -> return as-is
-    // - active -> must use /revoke (unsubscribe)
     if (grant.status === "active") {
       return httpResponse(
         409,
@@ -352,11 +320,6 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
   }
 });
 
-/**
- * POST /grants/:id/revoke
- * - Recipient: unsubscribe (active -> revoked)
- * - Belonging owner: cancel pending invite (pending -> declined) or revoke active access (active -> revoked)
- */
 router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -428,7 +391,6 @@ router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response
       );
     }
 
-    // Recipient: active grants only
     if (grant.status !== "active") {
       return httpResponse(
         409,
@@ -459,3 +421,4 @@ router.post("/:id/revoke", requireAuth, async (req: AuthedRequest, res: Response
 });
 
 export default router;
+

@@ -1,12 +1,12 @@
 import express, { Response } from "express";
 import mongoose from "mongoose";
-import { httpResponse } from "../lib/httpResponse.ts";
-import { requireAuth, AuthedRequest } from "../middleware/requireAuth.ts";
-import Belonging from "../models/belonging.ts";
-import User from "../models/user.ts";
-import Transfer from "../models/transfer.ts";
-import BelongingEvent from "../models/belongingEvent.ts";
-import Grant from "../models/grant.ts";
+import { httpResponse } from "../../../lib/httpResponse.ts";
+import { requireAuth, AuthedRequest } from "../../../middleware/requireAuth.ts";
+import Belonging from "../../../models/belonging.ts";
+import User from "../../../models/user.ts";
+import Transfer from "../../../models/transfer.ts";
+import BelongingEvent from "../../../models/belongingEvent.ts";
+import Grant from "../../../models/grant.ts";
 
 const router = express.Router();
 
@@ -14,7 +14,6 @@ function isValidEmail(email: unknown): email is string {
   if (typeof email !== "string") return false;
   const e = email.trim().toLowerCase();
   if (!e) return false;
-  // "valid-ish" check: something@something.tld
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 }
 
@@ -52,7 +51,6 @@ async function upsertTransferHistoryEvent(params: {
   ]);
   if (!fromUser || !toUser) return;
 
-  // One event per transfer. Starts as "requested" and is updated to accepted/declined.
   await BelongingEvent.findOneAndUpdate(
     {
       belonging: params.belongingId,
@@ -73,10 +71,6 @@ async function upsertTransferHistoryEvent(params: {
   );
 }
 
-/**
- * POST /transfers
- * body: { belongingId: string, toEmail: string, note?: string, historyNote?: string, vault?: { historyNote?: string } }
- */
 router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const belongingId = toObjectId(
@@ -160,7 +154,6 @@ router.post("/", requireAuth, async (req: AuthedRequest, res: Response) => {
   }
 });
 
-/** GET /transfers/incoming */
 router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const requests = await Transfer.find({ toUser: req.userId })
@@ -173,7 +166,6 @@ router.get("/incoming", requireAuth, async (req: AuthedRequest, res: Response) =
   }
 });
 
-/** GET /transfers/outgoing */
 router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const requests = await Transfer.find({ fromUser: req.userId })
@@ -186,11 +178,6 @@ router.get("/outgoing", requireAuth, async (req: AuthedRequest, res: Response) =
   }
 });
 
-/**
- * POST /transfers/outgoing/seen
- * body: { ids: string[] }
- * Marks accepted/declined outgoing transfers as seen by sender.
- */
 router.post(
   "/outgoing/seen",
   requireAuth,
@@ -239,7 +226,6 @@ async function loadRequestOr404(id: string, res: Response) {
   return request;
 }
 
-/** POST /transfers/:id/accept */
 router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const request = await loadRequestOr404(req.params.id, res);
@@ -265,7 +251,6 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
       throw error;
     }
 
-    // New owner must not remain a grant recipient on the same item (owner only, not collaborator).
     const now = new Date();
     await Grant.updateMany(
       {
@@ -293,7 +278,6 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
 
     request.status = "accepted";
     request.respondedAt = new Date();
-    // Recipient has effectively "seen" it by acting on it.
     request.seenByRecipientAt = new Date();
     await request.save();
 
@@ -304,7 +288,6 @@ router.post("/:id/accept", requireAuth, async (req: AuthedRequest, res: Response
   }
 });
 
-/** POST /transfers/:id/decline */
 router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const request = await loadRequestOr404(req.params.id, res);
@@ -342,7 +325,6 @@ router.post("/:id/decline", requireAuth, async (req: AuthedRequest, res: Respons
   }
 });
 
-/** POST /transfers/:id/cancel (sender only) */
 router.post("/:id/cancel", requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const request = await loadRequestOr404(req.params.id, res);
@@ -357,11 +339,9 @@ router.post("/:id/cancel", requireAuth, async (req: AuthedRequest, res: Response
 
     request.status = "cancelled";
     request.respondedAt = new Date();
-    // Sender has effectively "seen" it by acting on it.
     request.seenBySenderAt = new Date();
     await request.save();
 
-    // Cancelled transfers should not show up in belonging history.
     await BelongingEvent.deleteOne({
       belonging: request.belongingId,
       "metadata.transferId": String(request._id),

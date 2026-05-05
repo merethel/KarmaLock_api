@@ -53,14 +53,14 @@ async function start() {
     mount: string;
     load: () => Promise<{ default: express.Router }>;
   }> = [
-    { mount: "/belongings", load: () => import("./routes/belongings.ts") },
-    { mount: "/scan", load: () => import("./routes/scan.ts") },
-    { mount: "/auth", load: () => import("./routes/auth.ts") },
-    { mount: "/ai", load: () => import("./routes/ai.ts") },
-    { mount: "/uploads", load: () => import("./routes/uploads.ts") },
-    { mount: "/transfers", load: () => import("./routes/transfers.ts") },
-    { mount: "/users", load: () => import("./routes/users.ts") },
-    { mount: "/grants", load: () => import("./routes/grants.ts") },
+    { mount: "/belongings", load: () => import("./presentation/webapi/routes/belongings.ts") },
+    { mount: "/scan", load: () => import("./presentation/webapi/routes/scan.ts") },
+    { mount: "/auth", load: () => import("./presentation/webapi/routes/auth.ts") },
+    { mount: "/ai", load: () => import("./presentation/webapi/routes/ai.ts") },
+    { mount: "/uploads", load: () => import("./presentation/webapi/routes/uploads.ts") },
+    { mount: "/transfers", load: () => import("./presentation/webapi/routes/transfers.ts") },
+    { mount: "/users", load: () => import("./presentation/webapi/routes/users.ts") },
+    { mount: "/grants", load: () => import("./presentation/webapi/routes/grants.ts") },
   ];
 
   for (const r of routes) {
