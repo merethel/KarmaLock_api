@@ -1,121 +1,15 @@
 // presentation/webapi/routes/ai.ts — Google Gemini (multimodal) only
 import express, { NextFunction, Request, Response } from "express";
 import multer, { MulterError } from "multer";
-import sharp from "sharp";
 import { httpResponse } from "../../../lib/httpResponse.ts";
-import { generateContent } from "../../../integrations/gemini/geminiClient.ts";
 import {
   IntegrationError,
   integrationErrorToHttpStatus,
 } from "../../../integrations/errors.ts";
+import * as aiService from "../../../business/services/aiService.ts";
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
-
-const MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024;
-
-async function downsizeForAi(input: Buffer): Promise<Buffer> {
-  let pipeline = sharp(input, { failOn: "none" }).rotate();
-  pipeline = pipeline.resize({
-    width: 1600,
-    height: 1600,
-    fit: "inside",
-    withoutEnlargement: true,
-  });
-
-  const qualities = [80, 70, 60, 50, 40, 30];
-  for (const q of qualities) {
-    const out = await pipeline.jpeg({ quality: q, mozjpeg: true }).toBuffer();
-    if (out.length <= MAX_AI_IMAGE_BYTES) return out;
-  }
-
-  return await sharp(input, { failOn: "none" })
-    .rotate()
-    .resize({
-      width: 1024,
-      height: 1024,
-      fit: "inside",
-      withoutEnlargement: true,
-    })
-    .jpeg({ quality: 30, mozjpeg: true })
-    .toBuffer();
-}
-
-function promptForViews(viewCount: 1 | 3): string {
-  const viewHint =
-    viewCount === 3
-      ? `Three photos are provided in order: (1) front, (2) side, (3) detail. Combine them into one consistent description of a single item.`
-      : `A single photo of the item is provided.`;
-
-  return `
-You are an assistant that extracts product/belonging info from product photos.
-${viewHint}
-
-Return ONLY valid JSON (no markdown, no code fences) matching this shape:
-
-{
-  "category": "bicycle" | "ski" | "tv" | "laptop" | "phone" | "camera" | "watch" | "bag" | "other",
-  "title": string,
-  "brand": string,
-  "model": string,
-  "color": string,
-  "serialNumber": string,
-  "estimatedValue": number | string,
-  "description": string,
-  "confidence": number,
-  "attributes": Record<string, string | number | boolean>,
-  "specs": Record<string, string | number | boolean>
-}
-
-You may also use "name" instead of "title" or "type" instead of "category" if needed; prefer "title" and "category".
-
-Rules:
-- confidence is 0..1 overall confidence.
-- If unsure, use empty strings and lower confidence.
-- Put type-specific details in attributes and specs.
-- Do not include markdown or commentary, JSON only.
-`.trim();
-}
-
-function normalizeSuggestion(raw: unknown): Record<string, unknown> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const o = { ...(raw as Record<string, unknown>) };
-
-  if ((o.title === undefined || o.title === "") && typeof o.name === "string") {
-    o.title = o.name;
-  }
-  if ((o.category === undefined || o.category === "") && typeof o.type === "string") {
-    o.category = o.type;
-  }
-
-  const ev = o.estimatedValue;
-  if (ev !== undefined && ev !== null && ev !== "") {
-    const attrs =
-      o.attributes && typeof o.attributes === "object" && !Array.isArray(o.attributes)
-        ? { ...(o.attributes as Record<string, unknown>) }
-        : {};
-    if (attrs.estimatedValue === undefined) {
-      attrs.estimatedValue = ev;
-      o.attributes = attrs;
-    }
-  }
-
-  return o;
-}
-
-function parseModelJsonContent(text: string): unknown {
-  const trimmed = text.trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-    if (fence) return JSON.parse(fence[1].trim());
-    const start = trimmed.indexOf("{");
-    const end = trimmed.lastIndexOf("}");
-    if (start >= 0 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
-    throw new Error("Could not parse JSON from model output");
-  }
-}
 
 function handleMulterError(err: unknown, res: Response): boolean {
   if (!(err instanceof MulterError)) return false;
@@ -132,19 +26,12 @@ async function describeFromImages(params: {
   viewCount: 1 | 3;
   res: Response;
 }) {
-  const prompt = promptForViews(params.viewCount);
   try {
-    const text = await generateContent({
-      prompt,
-      images: params.images.map((i) => ({
-        base64: i.buffer.toString("base64"),
-        mimeType: i.mimeType,
-      })),
+    const out = await aiService.describeBelongingFromPhotos({
+      viewCount: params.viewCount,
+      images: params.images,
     });
-
-    const parsed = parseModelJsonContent(text);
-    const suggestion = normalizeSuggestion(parsed);
-    httpResponse(200, "Described", { suggestion }, params.res);
+    httpResponse(200, "Described", out, params.res);
   } catch (e) {
     if (e instanceof IntegrationError) {
       httpResponse(
@@ -209,11 +96,10 @@ router.post(
         );
       }
 
-      const processed = await Promise.all(files.map((f) => downsizeForAi(f.buffer)));
       await describeFromImages({
         viewCount: 3,
         res,
-        images: processed.map((b) => ({ buffer: b, mimeType: "image/jpeg" })),
+        images: files.map((f) => ({ buffer: f.buffer, mimeType: f.mimetype })),
       });
     } catch (e) {
       console.error("describe-belonging:", e);
@@ -239,11 +125,10 @@ router.post(
         return httpResponse(400, "Image upload was empty", {}, res);
       }
 
-      const processed = await downsizeForAi(req.file.buffer);
       await describeFromImages({
         viewCount: 1,
         res,
-        images: [{ buffer: processed, mimeType: "image/jpeg" }],
+        images: [{ buffer: req.file.buffer, mimeType: req.file.mimetype }],
       });
     } catch (e) {
       console.error("describe-belonging-photo:", e);
