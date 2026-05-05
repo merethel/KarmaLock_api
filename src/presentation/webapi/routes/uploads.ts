@@ -3,6 +3,7 @@ import multer, { MulterError } from "multer";
 import { httpResponse } from "../../../lib/httpResponse.ts";
 import { requireAuth, AuthedRequest } from "../../../middleware/requireAuth.ts";
 import * as uploadService from "../../../business/services/uploadService.ts";
+import { IntegrationError, integrationErrorToHttpStatus } from "../../../integrations/errors.ts";
 
 const router = express.Router();
 
@@ -51,6 +52,19 @@ router.post(
 
       return httpResponse(200, "Uploaded", out, res);
     } catch (error) {
+      if (error instanceof IntegrationError) {
+        return httpResponse(
+          integrationErrorToHttpStatus(error.code),
+          "Upload failed",
+          {
+            provider: error.integration,
+            code: error.code,
+            upstreamStatus: error.upstreamStatus ?? null,
+            detail: error.detail ?? error.message,
+          },
+          res,
+        );
+      }
       console.error("Cloudinary upload error:", error);
       return httpResponse(
         500,
